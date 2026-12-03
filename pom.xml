@@ -42,7 +42,7 @@
         <jackson.version>2.23.0</jackson.version>
         <junit.version>6.1.3</junit.version>
         <assertj.version>3.27.7</assertj.version>
-        <mockito.version>5.24.0</mockito.version>
+        <mockito.version>5.25.0</mockito.version>
         <!-- Mockito's byte-buddy and byte-buddy-agent at one version: AssertJ brings a newer byte-buddy than Mockito,
              and the agent (the -javaagent of the tests) would otherwise stay at Mockito's older one. Test scope only. -->
         <byte-buddy.version>1.18.17</byte-buddy.version>
