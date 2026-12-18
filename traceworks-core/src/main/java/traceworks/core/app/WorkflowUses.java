@@ -24,7 +24,9 @@ import java.util.Set;
  *
  * <p>A step that refers to a model choice ({@link ModelChoices}) uses what a run picks. {@link Picks} says which
  * runs are meant: the one with given inputs, whose start check then asks only for what the picked option needs, or
- * every run the package allows.
+ * every run the package allows. A run that picked an option that names no model does not run that step, so it uses
+ * no provider for it: the definition such a run runs marks the block, and it is no AI step here
+ * ({@link traceworks.core.engine.RunRequirements#callsAi}).
  */
 final class WorkflowUses {
 
@@ -39,8 +41,16 @@ final class WorkflowUses {
         List<WorkflowDefinition> of(WorkflowDefinition definition);
 
         /**
+         * The inputs the one run that is meant starts with, which pick its options; {@code null} when more runs
+         * than one are meant ({@link #EVERY}).
+         */
+        default Map<String, Object> startedWith() {
+            return null;
+        }
+
+        /**
          * Every run the package allows: each option of each choice. For what must hold whichever option a run picks:
-         * the images {@code images build} builds, the names a record redacts.
+         * the names a record redacts, and the images {@code images build --every-option} builds.
          */
         Picks EVERY = ModelChoices::everyPick;
 
@@ -55,7 +65,18 @@ final class WorkflowUses {
             if (inputs != null) {
                 started.putAll(inputs);
             }
-            return definition -> List.of(ModelChoices.resolve(definition, started).definition());
+            Map<String, Object> startedWith = java.util.Collections.unmodifiableMap(started);
+            return new Picks() {
+                @Override
+                public List<WorkflowDefinition> of(WorkflowDefinition definition) {
+                    return List.of(ModelChoices.resolve(definition, startedWith).definition());
+                }
+
+                @Override
+                public Map<String, Object> startedWith() {
+                    return startedWith;
+                }
+            };
         }
     }
 

@@ -3,6 +3,7 @@ package traceworks.core.engine;
 import traceworks.core.context.ExecutionContext;
 import traceworks.core.model.BlockDefinition;
 import traceworks.core.model.BlockSettings;
+import traceworks.core.model.SkippedByRunIf;
 import traceworks.core.model.StepResult;
 import traceworks.core.model.StepStatus;
 import traceworks.core.port.Clock;
@@ -75,7 +76,8 @@ final class RunIfGate {
             instead.setOutput("run_if failed: it did not run: " + test.notRunReason());
             instead.setStatus(StepStatus.FAILED);
         } else {
-            instead.setOutput("Skipped (run_if: exit " + exit + ")");
+            // The recorded text stays as it is; how a view says it is SkippedByRunIf's
+            instead.setOutput(SkippedByRunIf.output(exit));
             instead.setStatus(StepStatus.SKIPPED);
         }
         instead.setCompletedAt(clock.now());

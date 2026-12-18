@@ -51,11 +51,19 @@ public final class DescriptionText {
                 out.add("  " + one(choice.name()) + "  pick with " + one(choice.pickedWith()) + "; without it: "
                         + one(choice.defaultOption()));
                 for (WorkflowDescription.ModelChoice.Option option : choice.options()) {
-                    out.add("    " + one(option.name()) + "  " + one(option.provider()) + " " + one(option.model())
+                    out.add("    " + one(option.name()) + "  " + (option.noModel()
+                            ? WorkflowDescription.ModelChoice.Option.NO_MODEL
+                            : one(option.provider()) + " " + one(option.model()))
                             + (option.name().equals(choice.defaultOption()) ? "  (the default)" : ""));
                 }
-                out.add("    used by " + (choice.usedBy().isEmpty() ? "no block"
-                        : choice.usedBy().stream().map(DescriptionText::one).collect(Collectors.joining(", "))));
+                if (!choice.usedBy().isEmpty() || choice.readBy().isEmpty()) {
+                    out.add("    used by " + (choice.usedBy().isEmpty() ? "no block"
+                            : choice.usedBy().stream().map(DescriptionText::one).collect(Collectors.joining(", "))));
+                }
+                if (!choice.readBy().isEmpty()) {
+                    out.add("    " + WorkflowDescription.ModelChoice.READ_BY + " "
+                            + choice.readBy().stream().map(DescriptionText::one).collect(Collectors.joining(", ")));
+                }
             }
         }
         out.add("Requires  " + (described.requires().isEmpty() ? "nothing"

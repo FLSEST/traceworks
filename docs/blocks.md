@@ -126,7 +126,7 @@ docs/workflow-format.md the run variables.
 | Key | Default | Meaning |
 |---|---|---|
 | `on_failure` | `stop` | `stop` ends the run `FAILED` when the step fails; `continue` goes on with the next block. Only `continue` (any case, spaces around it) goes on; any other value stops. In a `switch` case it says whether the case goes on with its next block |
-| `run_if` | none | a shell test before a top-level block: exit 0 runs the block, any other exit skips it (`SKIPPED`, output `Skipped (run_if: exit <code>)`) without starting it. It runs in the run's `shell` image without network, for at most 60 seconds; one that times out, goes beyond the output limit or does not run fails the block. A block nested in a `switch` case does not read it |
+| `run_if` | none | a shell test before a top-level block: exit 0 runs the block, any other exit skips it (`SKIPPED`, output `Skipped (run_if: exit <code>)`) without starting it. A skip is no failure: the run goes on, and the live lines, `show` and `run.html` say `skipped: run_if did not hold (its test ended with exit code <code>)` in place of that output, which stays in the record for `{{ block.<name>.output }}` (docs/cli.md, "show and watch"). A block whose model choice picked an option that names no model is skipped before this test, which then does not run (`model_choice` below). It runs in the run's `shell` image without network, for at most 60 seconds; one that times out, goes beyond the output limit or does not run fails the block. A block nested in a `switch` case does not read it |
 | `values` | none | an object from a variable name (`[A-Z_][A-Z0-9_]*`) to a template; each template is filled in and set as an unexported shell variable before the block's shell lines run (`command`, `items_command`, `run_if`, a shell `condition`, the inner shell steps of a wrapper). A tool step (`container_args`) takes none |
 | `untrusted_input` | `false` | the block reads content from outside: its model calls get a preamble that says such content is data, and the step's input and output are searched for instructions aimed at a model; a hit goes into the step's metadata (`untrustedInstructions`) and makes the run's gate YELLOW (category `untrusted-instruction`) |
 | `shell_escape_variables` | `false` | single-quotes every placeholder value in the block's shell lines, `run_if` included |
@@ -226,7 +226,7 @@ gives it tools.
 | `command` | | required | the prompt; placeholders are filled in as text |
 | `provider` | the workflow's, else `CLAUDE` | `CLAUDE`, `PI` | the CLI that runs the call; a workflow that names Codex is refused |
 | `model` | the workflow's, else the provider's default | no placeholder | the model, such as `sonnet`, or `<backend>/<model>` for a model server of the operator's (`PI`) |
-| `model_choice` | none | a declared choice | the step takes the provider and the model of the option the run picked (docs/cli.md, "Model choices") |
+| `model_choice` | none | a declared choice | the step takes the provider and the model of the option the run picked (docs/cli.md, "Model choices"). When the run picked an option that names no model (`{"no_model": true}`), a top-level block does not run: its step is `SKIPPED` with the output `Skipped (no model: the model choice <choice> picked <option>)`, before its `run_if` test and without an AI call, and the live lines, `show` and `run.html` say `skipped: the model choice <choice> picked <option>, which names no model`. That holds for every block that would make an AI call with the choice, a wrapper as a whole, but not for a question: an `approval` or `human-input` whose AI actor refers to a choice with such an option is refused (`invalid-model-choice`), since no pick may switch a question off. A block nested in a `switch` case may not refer to a choice with such an option either |
 | `effort` | the provider's | `low`, `medium`, `high`, `xhigh` | the reasoning effort |
 | `tools` | `none` | `none`, `read`, `write`, `shell` | what the model may do besides answering: read and search files, also change them, also run commands; any value but `none` needs `ai.tools` in `requires` |
 | `web` | `none` | `none`, `search`, `fetch` | the provider's web search, and with `fetch` the fetch of pages from `web_hosts`; needs `ai.web`, is refused on `PI`, and makes the step run as with `untrusted_input: true` |
@@ -654,7 +654,8 @@ workflow (`nested-wait-point`).
 **The actor.** Both types take `actor`: `human` (the default), `ai` (one model call in the person's role answers,
 without tools) or `shadow` (the model proposes first, and the person decides with the proposal shown below the
 question). `actor_prompt` gives the role its instructions; `provider`, `model`, `model_choice` and `effort` choose
-the model, and `timeout_seconds` (1 to 86,400) bounds its call, though `check` calls that key unknown for these types.
+the model (a `model_choice` only of a choice whose options all name a model: a question is never switched off by a
+pick, docs/cli.md, "Model choices"), and `timeout_seconds` (1 to 86,400) bounds its call, though `check` calls that key unknown for these types.
 `actor`, `mode` and `auto_answer` may be placeholders, so that a run's input casts the roles; in a run that carries
 untrusted input such a placeholder is not filled in (the person is asked, nothing is answered automatically), and
 `actor: ai` becomes `shadow`. The step's metadata says who answered (`answeredBy`), and of a shadow step the proposal

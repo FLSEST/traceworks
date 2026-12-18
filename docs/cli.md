@@ -608,7 +608,8 @@ digest does not cover it. Each package is listed once, and one that changed duri
 `run.html` has the same as rows `calls`, in its header and in its Workflow section, and the live lines of `run`
 and `watch` say at the start of such a child run which workflow of which package it runs. For a workflow with a model choice, a line
 `Model` names the option the run picked, whether it is the default, and its provider and model (`Model     judge =
-astra (picked): PI openai/gpt-6-astra`); `run.html` has the same as a row of its Workflow section. A line `Ledger` says
+astra (picked): PI openai/gpt-6-astra`), or that the option names no model (`Model     judge = none (the default):
+no model`); `run.html` has the same as a row of its Workflow section. A line `Ledger` says
 whether the ledger noted the start of the run (`Ledger    start noted in the ledger: yes (traceworks verify compares
 the entry)`, or `no (recorded by a version that noted no start)`); it is what `run.started` says, `run.html` has the
 same as the row `ledger`, and `traceworks verify <run>` is what compares the entry itself. A line `Project` names
@@ -627,6 +628,60 @@ earlier attempt of a step, and of the child runs a step with more than 10 of the
 so the line says how many of its count are those.
 `--outputs` adds each step's output, cut at 2000 characters. `--full` adds it whole. A step's status is `COMPLETED`,
 `FAILED`, `SKIPPED`, `CANCELLED` (the run's cancel ended it), `RUNNING` or `WAITING_APPROVAL`.
+
+**A step that `run_if` skipped is no failed step.** Its test ended with another exit code than 0, which is the
+answer "do not run this block" and nothing that went wrong. The record holds the output `Skipped (run_if: exit
+<code>)` for it (docs/blocks.md), which a later block may read; the live lines of `run` and `watch`, `show
+--outputs` and `run.html` say it in words in its place, so nobody reads the code as a failure:
+
+```
+15:08:07 step 1  release [shell] started
+15:08:07 step 1  $ test -f RELEASE
+15:08:07 step 1  exit 1 after 3 ms
+15:08:07 step 1  skipped: run_if did not hold (its test ended with exit code 1)
+15:08:07 step 1  release SKIPPED after 8 ms
+15:08:07 run finished: COMPLETED
+```
+
+```
+Steps
+  0   greet                    [shell]          COMPLETED         5 ms
+      | hello
+  1   release                  [shell]          SKIPPED           8 ms
+      skipped: run_if did not hold (its test ended with exit code 1)
+```
+
+The line `$ test -f RELEASE` with `exit 1` above it is the test itself, as every command of a step is shown.
+`show --full` adds the output as recorded (`| Skipped (run_if: exit 1)`) under the sentence, and `run.html` has it
+under `output` as before, with the sentence beside the status. The sentence is made from the record: `show` and
+`run.html` say it for a step with the status `SKIPPED` whose output is exactly that text, a live line after the
+command that ended last in the step ended with the code the text names. A step that only prints the same words is
+shown with its output.
+
+**A step that did not run because the run picked no model** ("Model choices", "An option may name no model") reads
+the same way. The record holds the output `Skipped (no model: the model choice <choice> picked <option>)`, and the
+live lines, `show --outputs` and `run.html` say why beside the status. No command stands above the sentence: neither
+a `run_if` test nor anything of the block ran, and the step is `[simple]`, not `[simple, ai]`, since no model takes
+part in this run:
+
+```
+10:31:37 step 1  verdict [simple] started
+10:31:37 step 1  skipped: the model choice judge picked none, which names no model
+10:31:37 step 1  verdict SKIPPED after 1 ms
+```
+
+```
+  1   verdict                  [simple]         SKIPPED           1 ms
+      skipped: the model choice judge picked none, which names no model
+```
+
+`show --full` adds the output as recorded, and `run.html` has it under `output`. `show` and `run.html` say the
+sentence for a step with the status `SKIPPED` whose output is exactly that text. A live line says it when the last
+`run.started` or `run.resumed` of the run records that pick as one of no model and the output is the first thing
+after the start of its step, since a skipped block does nothing. So a step that prints the same words, and a
+`sub-workflow` step that hands on the output of a child whose last step was skipped, are shown with their output;
+and the skipped step of a child run whose choice the run's own workflow does not declare is shown with its recorded
+output in the live lines, where `show` says the sentence.
 
 **What ran inside a step** stands under it, further in:
 
@@ -943,8 +998,8 @@ commonest ways to write one, two more mistakes of the same kind, and free text i
 | `heredoc-placeholder` | `ERROR` or `WARNING` | a step output the run inserts as it is, in the body of a heredoc. An error where an interpreter reads the body as its program (`python3 - <<'PY'`, `… \| sh`): the value turns into code. A warning under an unquoted delimiter (the shell runs `$(…)` in the value), and for any placeholder in a body of a block with `shell_escape_variables` |
 | `unknown-model-backend` | `ERROR` | a `model` written as a literal on a step of the provider `PI` (or the workflow's `model` such a step takes) that names a backend other than `anthropic`, `openai`, `google` and `openrouter`, and none that `local_models` in the `traceworks.json` of the home declares, such as `ollama/llama3` in a home without an `ollama` entry: Traceworks cannot tell which credential the backend takes, and the run is refused at its start. A model that names a declared backend whose `models` do not list it is reported under the same rule ("Local models"). The `model` of an option of a model choice whose provider is `PI` is judged the same way, for every option (`model_choices.<choice>.options.<option>`). A model with a placeholder is `placeholder-in-model` |
 | `placeholder-in-model` | `ERROR` | a `model` with a placeholder, the workflow's or that of a block that makes an AI call, such as `"model": "{{ m }}"`: no run resolves it, so the CLI would be asked for a model of that text. Traceworks refuses the workflow. A model a run may pick is a declared choice ("Model choices") |
-| `invalid-model-choice` | `ERROR` | a `model_choices` declaration that is not understood completely (a choice that is no object, a key other than `default` and `options`, an option without `provider` or `model`, a placeholder in either, the provider Codex, a name that is no plain name or one a run sets itself, a `default_context` entry of the choice's name), a `default` that is none of the options, a block whose `model_choice` names no declared choice, and a block that names `provider` or `model` next to `model_choice`. Traceworks refuses the workflow |
-| `unused-model-choice` | `WARNING` | a declared model choice that no block refers to with `model_choice`: a pick of it changes nothing |
+| `invalid-model-choice` | `ERROR` | a `model_choices` declaration that is not understood completely (a choice that is no object, a key other than `default` and `options`, an option without `provider` or `model`, a placeholder in either, the provider Codex, a name that is no plain name or one a run sets itself, a `default_context` entry of the choice's name), a `default` that is none of the options, a block whose `model_choice` names no declared choice, and a block that names `provider` or `model` next to `model_choice`. Of an option that names no model: `no_model` with another value than `true`, `no_model` next to `provider` or `model`, a choice all of whose options name no model, a block nested in another block (a `switch` case) that refers to a choice with such an option, and an `approval` or `human-input` whose AI actor refers to a choice with such an option (the question would not be asked when the run picks it). Traceworks refuses the workflow |
+| `unused-model-choice` | `WARNING` | a declared model choice that no block refers to with `model_choice` and no text of the workflow reads as a variable (`{{ <choice> }}`, `{{ <choice>_provider }}`, `{{ <choice>_model }}`): a pick of it changes nothing. A workflow that only tests the pick, in a `run_if` for example, uses its choice |
 | `unknown-variable` | `WARNING` | `{{ name }}` that nothing sets: it is not in `default_context`, no block sets it (the `variable_name` of an `approval`, a `human-input` or its `fields`, or a `foreach`, their defaults `approval_answer`, `user_input`, `item` and `item_index`, a `context` entry of a `foreach`, `agentic_goal_achieved` and `agentic_iterations`) and Traceworks does not provide it (`previous_output`, `package_dir`, the run variables such as `project_path` or `workflow_run_id`, and the three variables of each declared model choice). A warning, because a workflow cannot declare its inputs: the variable may come from `--input`, or from the parent run when the workflow runs as a child. A near name is suggested. Not judged: a key that is no plain name, such as `{{ item.id }}` or `{{ .State.Running }}` (the template of another tool in a shell command) |
 
 `check` judges a package on its own, so `unknown-variable` names every variable that only an input sets; the check
@@ -1127,12 +1182,22 @@ Nothing was checked: 'traceworks check <package>' says what a run would refuse.
   {{ register_dir }}, its AI steps do not` (docs/registers.md, "The register folder of a run").
 - **The model choices.** `Model choices` lists each choice the workflow opens ("Model choices"): how a run picks
   (`--input <choice>=<option>`), the default, every option with its provider and model, and the blocks that refer to
-  it. A workflow without a choice has no such section.
+  it (`used by verdict`). An option that names no model reads `none  no model: the blocks that use the choice do not
+  run`. A block that reads the choice as a variable, in any text of its configuration (`{{ <choice> }}`,
+  `{{ <choice>_provider }}` or `{{ <choice>_model }}`; the `run_if` of a parent that tests the pick, a command that
+  names the model), is listed on a line of its own, `read as a variable by ask, report`, by the name of the
+  top-level block, after the `used by` line or in its place; a block that does both is on both lines. `used by no
+  block` is said only of a choice that no block refers to and no text reads: the choice `check` reports as
+  `unused-model-choice`, by the same rule. With `--html` the column `used by` holds both. A workflow without a
+  choice has no such section.
 - **The blocks**, in order. The first two lines of a block are the ones `show` prints in its "Workflow" section: the
   position, the name, the type with the provider and model the block names (`model choice <name>` for a block that
   refers to a choice), and the first line of its command or prompt, cut at 120 characters. The `ai:` line of such a
   block says what it runs with unless the run picks: `model choice judge: fable (provider CLAUDE, model
-  claude-fable-5-2) unless the run picks opus or astra`. Then what the block may touch, each line only when it applies:
+  claude-fable-5-2) unless the run picks opus or astra`. Where a run can pick no model, the line marks the block as
+  one that then does not run: `model choice judge: none (no model: the block does not run) unless the run picks
+  fable` for a default that names none, and `the block does not run when the run picks off (no model)` for another
+  option. Then what the block may touch, each line only when it applies:
   - `shell:` for a block whose command runs as a shell step (a `shell` block, a wrapper with `execution_mode: shell`,
     a `simple` block of a switch case in shell mode): `network none` or `network open` (`network: true`),
     `workspace read-only`, or for a writable one whether its `.git` is writable too in this home
@@ -1190,7 +1255,8 @@ The file is given after the package or before it (`--html` takes no value of its
 
 ### images
 
-`traceworks images build [<package>]` builds the images that steps run in, with `podman` or `docker` (the one
+`traceworks images build [<package>] [--input <choice>=<option>]... [--every-option]` builds the images that
+steps run in, with `podman` or `docker` (the one
 `container_runtime` in `traceworks.json` names, else the first that works), and prints one line per image: `built
 <tag>` or `pulled <reference>`. An image that fails is reported on standard error with the runtime's error, and the
 other images are built all the same. It exits 0 when every image was built or pulled, else 6 (also when no runtime is
@@ -1203,11 +1269,47 @@ and seals"). An unsealed package is built whatever `require_seal` says.
   proxy that is the only door of an AI step's container; its source is in the image's directory and is compiled
   when the image is built). Their Dockerfiles are in `images/` of the repository, and the jar carries them. A tag is
   `traceworks/<name>:<h>`.
-- With a package it builds the built-in images the package uses: `shell`, which every container run needs, the
-  image of each AI provider that its steps, and those of its literal child workflows, use, and `egress` when they
-  use any. Then it builds each
+- With a package it builds the built-in images a run of the package uses: `shell`, which every container run
+  needs, the image of each AI provider that its steps, and those of its literal child workflows, use, and `egress`
+  when they use any. Then it builds each
   `images/<name>/Dockerfile` of the package, tagged `traceworks-pkg/<package id>/<name>:<h>`, and pulls the registry
   images that the package and its literal child workflows name as literal `container_image` values, each once.
+- **A package with a model choice** ("Model choices") is built for one run: the one in which every choice takes its
+  default. A step that refers to a choice counts with the provider of the default option, and not at all when the
+  default names no model, so a package whose AI steps are off as shipped builds no image of a provider and no
+  `egress` for them:
+
+  ```
+  $ traceworks images build optional
+  built traceworks/shell:5e51762ec74d
+  ```
+
+  For another pick, name it as `run` takes it, `--input <choice>=<option>`, once per choice; a child workflow picks
+  by the same inputs, as in a run. The build is then for the run that starts with these picks:
+
+  ```
+  $ traceworks images build optional --input judge=fable
+  built traceworks/shell:5e51762ec74d
+  built traceworks/claude:605774b262a9
+  built traceworks/egress:25810424976c
+  ```
+
+  `--every-option` builds for every option of every choice, whichever a run picks (what `images build <package>`
+  did before it knew of picks). A value that is no option of its choice is refused as the start check of a run
+  refuses it, and so is an input that names no model choice of the package or of a workflow it reaches, since a
+  mistyped name would build for the defaults unseen; both exit 6 before anything is built:
+
+  ```
+  $ traceworks images build optional --input judge=opus
+  traceworks: The build is refused: the model choice "judge" has no option "opus":
+    |+ the input judge picks one of none, fable (the default is none)
+  $ traceworks images build optional --input jugde=fable
+  traceworks: The build is refused: the input jugde names no model choice of the package: its model choices are judge
+  ```
+
+  `--input` and `--every-option` need a package and exclude each other (exit 2). The package's own images and the
+  registry images it names are built and pulled whatever the pick, and so is the image of a provider that a step
+  names itself, with `provider` or by the workflow's default.
 - `<name>` must match `[a-z0-9][a-z0-9._-]*`. A directory under `images/` with a Dockerfile and another name is no
   image: `images build` names it on standard error and exits 6, `check` reports `invalid-image-name`, and a run that
   names it as `./images/<name>` is refused (exit 6) because it "is not a valid package image name".
@@ -1490,9 +1592,44 @@ evidence now (`Made on   evidence: ...`), and `not in force: the finding is OPEN
 person has opened again. Every command reads the register's log, never its `state.json`; `verify` says when the two
 differ. An unknown key is a usage error (exit 2).
 
-Below the fields, `show` prints the finding's detail: what is wrong, the fix and the quoted line, as the run that
-last reported the finding wrote them into `findings.jsonl` (docs/registers.md, "The detail of a finding"). The
-register does not hold them: they are read from the record of that run in the home.
+`show` prints the description of the finding (`About`) whole, from the register, whatever its length (a report's
+description has at most 20 000 characters) and whether or not the run left a detail file. A description of one line
+stands behind `About` and goes on behind `|+` where the line of the terminal ends; one of several lines keeps them,
+each behind `| ` below `About`, an empty line and the blanks a line begins with too. Control characters are
+replaced as everywhere, and nothing cuts the text: `traceworks findings <key> show <id> | less` pages a long one.
+
+```
+Finding   421143ceb5868dc65efcc4b026fe15d5ed3cfa98e247a11bf80a26b0bb56ae5a
+Register  mounts of demo
+Status    OPEN
+Severity  HIGH
+Rule      path_check
+Subject   core/Mounts.java#Mounts.check(Path)
+Title     A symbolic link gets past the mount check
+About
+  | The check compares the path as it is written with the home directory, so a
+  |+ symbolic link inside the workspace that points outside it gets past the
+  |+ check and is mounted.
+  | 
+  | To fix it:
+  |   1. resolve the real path first
+  |   2. compare that with the home directory
+  |   3. refuse a path that cannot be resolved
+Evidence  core/Mounts.java:41: if (path.startsWith(home)) {
+First     run 2b77e8f9-0c9d-4348-b74b-642a02b1230d at 2026-11-26T15:01:57.003Z
+Last      run 2b77e8f9-0c9d-4348-b74b-642a02b1230d at 2026-11-26T15:01:57.003Z
+Occurrences 1
+Regressions 0
+Detail    no more than the above: run 2b77e8f9-0c9d-4348-b74b-642a02b1230d left
+  |+ no findings.jsonl (not every audit writes one)
+```
+
+The other fields (the title, the evidence, a note) are one line each, cut at 200 characters; `list --json` holds
+them whole.
+
+Below the fields, `show` adds the finding's detail where there is one: what is wrong, the fix and the quoted line,
+as the run that last reported the finding wrote them into `findings.jsonl` (docs/registers.md, "The detail of a
+finding"). The register does not hold them: they are read from the record of that run in the home.
 
 ```
 Detail    from findings.jsonl of run 4c1f6a52-0d3e-4b56-9a57-2f1c8f0f3b1e
@@ -1505,12 +1642,13 @@ Detail    from findings.jsonl of run 4c1f6a52-0d3e-4b56-9a57-2f1c8f0f3b1e
     fix     Compare the real path.
 ```
 
-Every value is made one line of text, with control characters replaced and cut at 200 characters (one too long
-for its line of the terminal goes on behind `|+`); the whole text is in the
-file (`show <run>` lists it as `file findings.jsonl ... blob <sha256>`). When there is no detail, one line says why
-and the rest is shown: `Detail    none: run <id> is not in this home`, `... recorded no findings.jsonl` (a run of
-an earlier version, or an audit that writes none), `... has no entry for this rule and subject in its
-findings.jsonl`.
+Every value of the detail is made one line of text, with control characters replaced and cut at 200 characters (one
+too long for its line of the terminal goes on behind `|+`); the whole text is in the
+file (`show <run>` lists it as `file findings.jsonl ... blob <sha256>`). The detail is an addition, and a finding
+without one is whole: one line then says that there is no more than the fields above, and why: `Detail    no more
+than the above: run <id> left no findings.jsonl (not every audit writes one)` (also a run of an earlier version),
+`... run <id> is not in this home`, `... run <id> has no entry for this rule and subject in its findings.jsonl`.
+Nothing went wrong in any of them, and the exit code is 0.
 
 `list --json` prints the listed findings (the same selection as without it: `--all`, `--status`) as one JSON array
 in ASCII (every other character is a `\u` escape, so no control or format character of a step's text reaches the
@@ -2830,8 +2968,8 @@ run. `traceworks describe` names the server and its URL next to the model.
   the certificate authorities of Node.js only. A certificate of a private authority is refused by Pi, and
   Traceworks has no setting to add one.
 
-**Not verified.** This was built from the documentation of Pi 1.5.2, and no real model was called. A container
-test with the real Pi CLI against a stand-in server exists (`AiLocalModelIT` in `integration-tests`); read
+**Not verified.** This was built from the documentation of Pi 1.5.2, which says the same in Pi 1.8.0, and no real
+model was called. A container test with the real Pi CLI against a stand-in server exists (`AiLocalModelIT` in `integration-tests`); read
 docs/security.md, "A local model", for what is still open: how Pi sends the key, whether it asks the server for
 anything besides the chat completion, and how it sends a plain HTTP request through a proxy. Two more things are
 open that are no matter of security. The file names a model by its id alone, so Pi takes its own defaults for the
@@ -3117,7 +3255,11 @@ default. Both are written as they are: a placeholder in `provider` is an error (
 declared choice instead ("Model choices"); it then uses the provider and the model of the picked option. A provider the run uses is
 one of its workflow's steps, or of a workflow its `sub-workflow` and `foreach` blocks name literally in `workflow_id`,
 at any depth; the start check needs the image and a credential of each (see "Host execution"). Of a step that refers
-to a model choice, it needs those of the option the run picked, and nothing of the options it did not pick. The start check does
+to a model choice, it needs those of the option the run picked, and nothing of the options it did not pick. A run
+that picked an option that names no model does not run that step, and the start check needs nothing for it: a
+workflow all of whose AI steps are switched off that way starts without a credential and without the image of a
+provider ("Model choices"). A `run_if` on an AI step does not do that: it is a shell test only the running run can
+evaluate, so the start check asks for the step's provider whatever the test will say. The start check does
 not follow a reference with a placeholder, nor one that names no workflow:
 
 - a reference that names no workflow fails its step when it runs;
@@ -3250,7 +3392,7 @@ leads to it, for each child it reaches by a literal `workflow_id`. Any other unk
   error is the CLI's message, or the end of the stream, and then the end of the CLI's stderr.
 
 **Pi.** Pi calls the model of any backend it knows (Anthropic, OpenAI, Google, OpenRouter and more) with that
-backend's credential. The `pi` image has Pi 1.5.2, and everything below was checked with it. Each call is
+backend's credential. The `pi` image has Pi 1.8.0, and everything below was checked with it. Each call is
 `pi -p --mode json` with the CLI's event stream on stdout:
 
 - **The model** names its backend: `google/gemini-2.0-flash` goes to `google`, and
@@ -3298,7 +3440,7 @@ backend's credential. The `pi` image has Pi 1.5.2, and everything below was chec
   whole message so far with each piece, and a 100 KB file written in 50-character pieces gave 404 MB). Nothing reads
   those events: a fixed filter in the container drops them before Traceworks reads the stream,
   and ends with Pi's exit code; when grep fails it ends with grep's own, and when it cannot keep Pi's exit code it
-  says so on stderr and ends with 74. With Pi 1.5.2 a 5 MB file written in one call, its arguments streamed in
+  says so on stderr and ends with 74. With Pi 1.8.0 a 5 MB file written in one call, its arguments streamed in
   50-character pieces, ran within 1 GiB of container memory.
 - **The outcome:** the answer is the text of the last assistant message. Tokens and cost are summed over the call's
   replies as the stream reports them, the cost at Pi's own prices; only a stream without tokens is estimated
@@ -3311,7 +3453,8 @@ backend's credential. The `pi` image has Pi 1.5.2, and everything below was chec
 
 A workflow names the model of each AI step: a fixed `provider` and `model` is exactly that, and nobody changes it at
 the start of a run or with a setting. A workflow can also open the choice. It declares, at its top, a choice with a
-name, a default and the options, each a provider and model pair, and a block refers to the choice with
+name, a default and the options, each a provider and model pair (or no model at all, see "An option may name no
+model" below), and a block refers to the choice with
 `model_choice` instead of naming `provider` and `model`:
 
 ```json
@@ -3355,19 +3498,23 @@ traceworks run <package> --input judge=astra    # the option astra: PI with open
   `approval_answer`, `user_input`). So a report step can name who judged with them. A `context` of a `foreach`
   that names one is handed to the child run, which sets its own three after it.
 - **The declaration.** `model_choices` maps the name of a choice to `default` and `options`; an option has exactly
-  `provider` and `model`, both a literal text. The name of a choice is a plain name (letters, digits and `_`) and
+  `provider` and `model`, both a literal text, or is exactly `{"no_model": true}`. The name of a choice is a plain name (letters, digits and `_`) and
   not one a run sets itself (`model`, `provider`, `previous_output`, ...); `default_context` may not set it, since the
   default stands in the declaration. Two choices may not share a variable: next to a choice `x`, a choice named
   `x_model` or `x_provider` is refused. A `model_choices` that is no object fails the load of the package, with a
   message that names the key. A block has `model_choice` or its own `provider` and `model`, not both. The
   declaration needs `ai.model_choice` in `requires`. `traceworks check` reports a declaration or a reference that
   cannot be used (`invalid-model-choice`), an option with an unknown provider (`unknown-provider`) or, for Pi, an
-  unknown backend (`unknown-model-backend`), and a choice no block refers to (`unused-model-choice`). Web on a step
+  unknown backend (`unknown-model-backend`), and a choice no block refers to and no text reads as a variable
+  (`unused-model-choice`). Web on a step
   that refers to a choice with a Pi option is refused (`unsupported-web`): a run could pick it.
 - **The start check** uses the picked option: the image, the credential (for Pi: of the picked model's backend)
-  and the hosts of its provider, and nothing of an option that was not picked. A run with the option `fable` above
-  needs no `pi` image and no `OPENAI_API_KEY`. `traceworks images build <package>` builds the images of every
-  option, since it does not know which one a run will pick. A run reads and redacts the credentials of the provider
+  and the hosts of its provider, and nothing of an option that was not picked; of an option that names no model,
+  nothing at all. A run with the option `fable` above
+  needs no `pi` image and no `OPENAI_API_KEY`. `traceworks images build <package>` builds for the defaults,
+  `--input judge=astra` behind it for that pick and `--every-option` for every option ("images"); a run that lacks
+  the image of the provider it picked is refused with the build for its picks (`image traceworks/pi:<h> is missing:
+  run 'traceworks images build <package> --input judge=astra'`). A run reads and redacts the credentials of the provider
   it picked; a credential of an option that was not picked reaches no container of the run.
 - **A child workflow** (`sub-workflow`, `foreach` with `workflow_id`) with a choice of its own is picked by the inputs
   of the run that started first, by the choice's name: `--input judge=astra` picks `judge` in the run's workflow and
@@ -3380,16 +3527,84 @@ traceworks run <package> --input judge=astra    # the option astra: PI with open
   literal `workflow_id`; a child named by a placeholder is judged when its step starts it, and a refused pick fails
   that step.
 - **The record.** `run.started` has `model_choices`: per choice the picked option, whether it is the default, and
-  its provider and model (docs/events.md). Every call's `ai.request` names the provider and the model it ran with,
+  its provider and model, or `"no_model": true` in their place (docs/events.md). Every call's `ai.request` names the provider and the model it ran with,
   as for any AI step. `show` and `run.html` name the pick, and `diff` of two runs with different picks says so:
   `the inputs differ` and `the model choice judge differs: ...`.
 - **A resumed run keeps its pick.** A resume picks the option `run.started` recorded for each choice, whatever
-  the inputs or a default say by then, and its start check asks for that option's image and credential.
+  the inputs or a default say by then, and its start check asks for that option's image and credential; a run that
+  picked no model goes on without one.
   `run.resumed` names the picks it goes on with (`model_choices`). With `--allow-changed-package` a resume runs the
   definition recorded at the start, so the declaration of the run's own workflow is the one it started with; a
   recorded option that the definition it runs does not declare refuses the resume. A child workflow is read from its
   package when its step starts it, at a resume too: its pick is recorded nowhere, and a child package that changed
   its default meanwhile runs the new one.
+- **An option may name no model.** An option that is exactly `{"no_model": true}` switches the steps of the choice
+  off. Its name is free (`none`, `off`):
+
+  ```json
+  "model_choices": {
+    "judge": {
+      "default": "none",
+      "options": {
+        "none":  {"no_model": true},
+        "fable": {"provider": "CLAUDE", "model": "claude-fable-5-2"}
+      }
+    }
+  }
+  ```
+
+  ```bash
+  traceworks run <package>                        # the default: no model, no credential needed
+  traceworks run <package> --input judge=fable    # the step runs on CLAUDE with claude-fable-5-2
+  ```
+
+  - **What does not run.** Every top-level block that would make an AI call with the choice: a `simple` or
+    `agentic` block, a `foreach`, `retry`, `while` or `conditional` whose AI step refers to it (the wrapper as a
+    whole: no item, no attempt, no condition), and a `compress-ai` block. Its step is `SKIPPED`, before its
+    `run_if` test and without anything of the block being started: no AI call, no write. A block that makes no AI
+    call reads no model, so a `model_choice` on it has no effect, as with any other pick.
+  - **A question is never switched off.** An `approval` or a `human-input` is a gate, and no pick makes a run pass
+    it unasked: such a block whose AI actor (`actor: ai` or `shadow`, or a placeholder that may become one) refers
+    to a choice with an option that names no model is refused, whatever the run picks: `model_choice "judge" refers
+    to a choice with an option that names no model, and this question would not be asked when the run picks it:
+    refer to a choice whose options all name a model, or let a person answer`. A question a person answers reads no
+    model and is asked as always.
+  - **What the next block reads.** The recorded output of such a step is the fixed text `Skipped (no model: the
+    model choice judge picked none)`, as `{{ block.<name>.output }}` and `{{ previous_output }}`. The three
+    variables are set as for every pick: `{{ judge }}` is `none`, and `{{ judge_provider }}` and `{{ judge_model }}`
+    are empty texts. Whether the output of that block is a model's text is judged from the workflow as written, so
+    a shell step still takes it through `values` (`protected-value-in-shell`).
+  - **What the start check asks for.** Nothing for a block that does not run: no image, no credential, no entry of
+    `allowed_models`, no proxy. A run whose picks switch off every AI step starts on a machine that has none of
+    them. It is decided before the first step, from the inputs the run starts with, as every pick is; no step, no
+    child and no resume turns a model on that the start did not pick. `traceworks images build <package>`
+    builds for the defaults, so for a default that names no model it builds no image of a provider and no proxy;
+    `--input judge=fable` behind it builds them ("images").
+  - **What the record says.** The pick in `run.started` (and in `run.resumed`) is `{"option": "none", "default":
+    true, "no_model": true}`, with neither `provider` nor `model`; `show` prints `Model     judge = none (the
+    default): no model`, and the live lines, `show` and `run.html` say `skipped: the model choice judge picked none,
+    which names no model` at the step ("show and watch"). The step is recorded as a deterministic one (`mode` in
+    `step.started`), since no model takes part. `diff` compares the pick like any other: `the model choice judge
+    differs: none (the default): no model in run A, fable (picked): CLAUDE claude-fable-5-2 in run B`.
+  - **What is refused** (`invalid-model-choice`, by `check` and by the run admission): `no_model` with any value
+    but `true`; `no_model` next to `provider` or `model`; a choice all of whose options name no model, since no
+    run could run its steps; a block nested in another block's config (a `switch` case) that refers to a choice
+    with such an option, since only a top-level block can be skipped (`run_if` has the same bound); and an
+    `approval` or `human-input` whose AI actor refers to such a choice (above).
+  - **A parent and its child.** A child picks from the inputs of the run that started first, by the choice's name.
+    A parent workflow that starts a child holding the AI step declares the same choice and tests the pick, so the
+    child is not started for nothing: `"run_if": "test {{ judge }} != none"` on its `sub-workflow` or `foreach`
+    block. A choice that only such a text reads counts as used (`unused-model-choice`), and `describe` lists the
+    blocks that read it: `read as a variable by ask`, in place of `used by no block`. Parent and child each
+    declare the choice they read, and nothing checks that the two declarations agree: a child whose default names
+    a model, under a parent whose default names none, asks for its credential when the run names no pick.
+  - **An earlier version** refuses the declaration by itself: `no_model` is an unknown key of an option there. Its
+    `check` reports `invalid-model-choice` (`... has the unknown key "no_model" (known: provider, model)`, and that
+    the option has no `provider` and no `model`), its `run` starts nothing (`the run is refused: check reports 3
+    errors`), and with `--no-check` its start check or its run admission refuses the workflow before the first
+    step. So the feature has no name of its own in `requires`; `ai.model_choice` covers it. Its `show` of a record
+    of this version prints the pick as `Model     judge = none (the default): null null` and the skipped step with
+    its recorded output; `verify` holds.
 - **A seal** covers the declaration, since it is part of `workflow.json`: the default and the list of options. A
   pick within the list does not touch the package, so it breaks no seal; a caller cannot add an option or a model.
 - **An option may be a local model.** An option with the provider `PI` and a model `<backend>/<model>` of a model
@@ -3606,7 +3821,10 @@ Before a run is created, the start check refuses it (exit 6), with every reason 
 - an image the run needs that is not there, with the command that provides it: the `shell` image (in a container run),
   every literal `container_image` of the workflow and its nested blocks, the image of every AI provider it uses,
   in its literal child workflows too, and with any of them the `egress` image, unless `ai_network` is `open`. `traceworks images build` builds the built-in images, `traceworks images build
-  <package>` a package's images and the registry images it names. A run never builds or pulls. For a CLI that
+  <package>` a package's images and the registry images it names. For the image of an AI provider and for `egress`
+  the command is `traceworks images build`; in a package with a model choice (its own or a literal child's) it is
+  the build of the package for the picks of the refused run, `traceworks images build <package>` with `--input
+  <choice>=<option>` for each pick that is not the default. A run never builds or pulls. For a CLI that
   `ai_images` replaces, the check asks for the operator's image, with the hint that it is set in `ai_images` and is
   the operator's to build or pull;
 - a `./images/<name>` in a literal child workflow of another package (see "Requirements");

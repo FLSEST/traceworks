@@ -1,14 +1,14 @@
 # The image of the Pi AI provider: its command line tool on a pinned Node.js base.
 # Pinned are the base image, by its digest, and Pi, ripgrep and fd, by their versions. apt and npm resolve their
 # dependencies when the image is built, so a build on another day can differ in them.
-FROM docker.io/library/node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
-LABEL org.opencontainers.image.description="the Pi coding agent 1.5.2 with ripgrep and fd on Node.js 22: runs an AI step of the PI provider"
+FROM docker.io/library/node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+LABEL org.opencontainers.image.description="the Pi coding agent 1.8.0 with ripgrep and fd on Node.js 22: runs an AI step of the PI provider"
 
 # Pi's grep and find tools run rg and fd. Traceworks starts Pi offline, so Pi cannot download them itself.
 # rg is Debian's. fd is a release of fd's own, since Debian's fd 8.6.0 does not know --no-require-git, which Pi's
 # find passes (fd added it in 8.7.0). It is 10.5.2, released 2026-11-07: the newest release when it was pinned. The
 # asset is the build for this glibc base, fd-v<version>-<arch>-unknown-linux-gnu.tar.gz, for amd64 and arm64 only
-# (Pi 1.5.2 itself would download the musl build).
+# (Pi 1.8.0 itself would download the musl build).
 # The release publishes no checksum file. Each sha256 below is the digest GitHub publishes for the asset
 # (https://api.github.com/repos/sharkdp/fd/releases/tags/v10.5.2, field "digest"), and matched the sha256sum of the
 # downloaded archive on 2026-11-18.
@@ -43,15 +43,17 @@ RUN set -eu; \
     apt-get purge -y --auto-remove curl ca-certificates; \
     rm -rf /var/lib/apt/lists/*
 
-# Pi 1.5.2 was checked offline, against a fake API on the container's loopback, with the arguments Traceworks gives
-# it (PiCli, whose test keeps this line on PiCli.VERSION), in a read-only and in a writable workspace that held every
-# project file Pi knows, under a home that trusts every project: --no-approve applies none of the workspace's .pi/
-# (no settings, MCP servers, extensions, skills, prompts, themes or system prompt files), and --no-extensions and
-# --no-mcp start no MCP server. Pi still parses .pi/settings.json for a session directory, which --no-session leaves
-# unused (of a read-only workspace it cannot lock the file and says so on stderr), and renames a writable workspace's
-# .pi/commands/ to .pi/prompts/.
+# Pi 1.8.0 was checked offline on 2026-12-09, against a fake API on the container's loopback, with the arguments
+# Traceworks gives it (PiCli, whose test keeps this line on PiCli.VERSION), in a read-only and in a writable workspace
+# that held every project file Pi knows, under a home that trusts every project: --no-approve applies none of the
+# workspace's .pi/ (no settings, MCP servers, extensions, skills, prompts, themes or system prompt files), and
+# --no-extensions and --no-mcp start no MCP server. Pi still parses .pi/settings.json for a session directory, which
+# --no-session leaves unused (of a read-only workspace it cannot lock the file and says so on stderr), and renames a
+# writable workspace's .pi/commands/ to .pi/prompts/ when it has no .pi/prompts/ yet. The same cases gave the same
+# with Pi 1.5.2, the version before. Each case was also run with those switches taken away, where the workspace's
+# files did apply, so the check sees what it looks for.
 # Upgrading Pi: check all of that again, offline, and raise PiCli.VERSION with the version below.
-RUN npm install -g @earendil-works/pi-coding-agent@1.5.2 \
+RUN npm install -g @earendil-works/pi-coding-agent@1.8.0 \
     && npm cache clean --force
 
 # No USER line: Traceworks starts the container with --user, as the person who runs it.

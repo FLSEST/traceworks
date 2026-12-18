@@ -249,6 +249,229 @@ class ModelChoicesTest {
         assertThat(resolved.picks()).isEmpty();
     }
 
+    /** A choice with an option that names no model, {@code none}, as the default, and one that names a model. */
+    static Map<String, Object> optionalJudge() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("none", Map.of("no_model", true));
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> choice = new LinkedHashMap<>();
+        choice.put("default", "none");
+        choice.put("options", options);
+        return choice;
+    }
+
+    private static Map<String, Object> choiceOf(String defaultOption, Map<String, Object> options) {
+        Map<String, Object> choice = new LinkedHashMap<>();
+        choice.put("default", defaultOption);
+        choice.put("options", options);
+        return choice;
+    }
+
+    @Test
+    void anOptionMayNameNoModel_andItsPickHasNeitherProviderNorModel() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("simple", "verdict", Map.of("command", "Judge", "model_choice", "judge")));
+
+        ModelChoices.Resolution resolved = ModelChoices.resolve(workflow, null);
+
+        assertThat(ModelChoices.problems(workflow)).isEmpty();
+        assertThat(ModelChoices.declared(workflow)).singleElement().satisfies(choice -> {
+            assertThat(choice.optionNames()).containsExactly("none", "fable");
+            assertThat(choice.option("none").orElseThrow().noModel()).isTrue();
+            assertThat(choice.option("fable").orElseThrow().noModel()).isFalse();
+        });
+        assertThat(resolved.problems()).isEmpty();
+        assertThat(resolved.picks()).containsExactly(new ModelPick("judge", "none", null, null, true));
+        assertThat(resolved.picks().getFirst().noModel()).isTrue();
+        assertThat(resolved.variables()).as("the provider and the model of no model are empty texts")
+                .containsExactly(Map.entry("judge", "none"), Map.entry("judge_provider", ""),
+                        Map.entry("judge_model", ""));
+    }
+
+    /** The block of a pick without a model is marked in the definition the run runs, and is no AI step there. */
+    @Test
+    void aBlockWhoseChoicePickedNoModel_isMarked_andMakesNoAiCall() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("simple", "verdict", Map.of("command", "Judge", "model_choice", "judge")),
+                block("foreach", "each", Map.of("execution_mode", "ai", "items", List.of("a"), "command", "Judge",
+                        "model_choice", "judge")),
+                block("shell", "stray", Map.of("command", "true", "model_choice", "judge")));
+
+        WorkflowDefinition runs = ModelChoices.resolve(workflow, null).definition();
+
+        for (int i = 0; i < 2; i++) {
+            Map<String, Object> config = runs.blocks().get(i).getConfig();
+            assertThat(ModelChoices.noModel(config)).isEqualTo(new ModelChoices.NoModel("judge", "none"));
+            assertThat(config).doesNotContainKey("provider").doesNotContainKey("model");
+            assertThat(RunRequirements.callsAi(runs.blocks().get(i).getType(), config, false)).isFalse();
+            assertThat(StepModes.usesAi(runs.blocks().get(i))).isFalse();
+            assertThat(StepAiPreview.callsAi(runs.blocks().get(i))).isFalse();
+        }
+        assertThat(runs.blocks().get(2).getConfig()).as("a block that reads no model is not skipped: the key has no"
+                + " effect on it, as before").doesNotContainKey("model_choice");
+        assertThat(ModelChoices.noModel(workflow.blocks().getFirst().getConfig())).as("the definition given is not"
+                + " changed, and the name of a choice is no mark").isNull();
+        assertThat(RunRequirements.callsAi("simple", workflow.blocks().getFirst().getConfig(), false)).isTrue();
+        assertThat(ModelChoices.problems(runs)).as("the admission judges the definition the run runs").isEmpty();
+        assertThat(ModelChoices.resolve(runs, Map.of("judge", "fable")).definition().blocks().getFirst().getConfig())
+                .as("a mark stays: nothing turns a model on that the start did not pick")
+                .containsEntry("model_choice", new ModelChoices.NoModel("judge", "none"));
+    }
+
+    /** With a model picked, a choice that has an option without one resolves as any other choice does. */
+    @Test
+    void theOptionWithAModel_ofAChoiceThatMayNameNone_isPickedAsBefore() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("simple", "verdict", Map.of("command", "Judge", "model_choice", "judge")));
+
+        ModelChoices.Resolution resolved = ModelChoices.resolve(workflow, Map.of("judge", "fable"));
+
+        assertThat(resolved.picks()).containsExactly(
+                new ModelPick("judge", "fable", "CLAUDE", "claude-fable-5-2", false));
+        assertThat(resolved.definition().blocks().getFirst().getConfig())
+                .containsEntry("provider", "CLAUDE").containsEntry("model", "claude-fable-5-2")
+                .doesNotContainKey("model_choice");
+        assertThat(ModelChoices.noModel(resolved.definition().blocks().getFirst().getConfig())).isNull();
+    }
+
+    /** What a workflow file can write under {@code model_choice} is never the mark of a block without a model. */
+    @Test
+    void nothingAWorkflowFileCanWrite_isTheMark() {
+        for (Object written : List.of("judge", true, 1, List.of("judge", "none"),
+                Map.of("choice", "judge", "option", "none"), Map.of("no_model", true))) {
+            Map<String, Object> config = new HashMap<>(Map.of("command", "Judge", "model_choice", written));
+            assertThat(ModelChoices.noModel(config)).as("model_choice: %s", written).isNull();
+            assertThat(RunRequirements.callsAi("simple", config, false)).isTrue();
+        }
+        WorkflowDefinition written = workflow(Map.of("judge", optionalJudge()), Map.of(), block("simple", "verdict",
+                Map.of("command", "Judge", "model_choice", Map.of("choice", "judge", "option", "none"))));
+        assertThat(messages(written)).containsExactly("model_choice must be the name of a choice declared in"
+                + " model_choices, a text");
+    }
+
+    @Test
+    void anOptionThatNamesNoModel_isExactlyThat() {
+        Map<String, Object> notTrue = new LinkedHashMap<>();
+        notTrue.put("none", Map.of("no_model", "yes"));
+        notTrue.put("off", Map.of("no_model", false));
+        notTrue.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> both = new LinkedHashMap<>();
+        both.put("none", Map.of("no_model", true, "provider", "CLAUDE"));
+        both.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> withModel = new LinkedHashMap<>();
+        withModel.put("none", Map.of("no_model", true, "model", "m"));
+        withModel.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> onlyNone = new LinkedHashMap<>();
+        onlyNone.put("none", Map.of("no_model", true));
+        onlyNone.put("off", Map.of("no_model", true));
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("none", Map.of("no_model", true, "why", "x"));
+        extra.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+
+        assertThat(messages(workflow(Map.of("judge", choiceOf("fable", notTrue)), Map.of()))).containsExactly(
+                "model_choices.judge.options.none.no_model must be true: an option that names no model is exactly"
+                        + " {\"no_model\": true}",
+                "model_choices.judge.options.off.no_model must be true: an option that names no model is exactly"
+                        + " {\"no_model\": true}");
+        assertThat(messages(workflow(Map.of("judge", choiceOf("fable", both)), Map.of()))).containsExactly(
+                "model_choices.judge.options.none has no_model next to provider: an option names a provider and a"
+                        + " model, or no model, so remove provider or no_model");
+        assertThat(messages(workflow(Map.of("judge", choiceOf("fable", withModel)), Map.of()))).containsExactly(
+                "model_choices.judge.options.none has no_model next to model: an option names a provider and a"
+                        + " model, or no model, so remove model or no_model");
+        assertThat(messages(workflow(Map.of("judge", choiceOf("none", onlyNone)), Map.of()))).containsExactly(
+                "model_choices.judge: every option names no model, so no run could run the steps that refer to the"
+                        + " choice: add an option with a provider and a model, or remove the choice");
+        assertThat(messages(workflow(Map.of("judge", choiceOf("fable", extra)), Map.of()))).containsExactly(
+                "model_choices.judge.options.none has the unknown key \"why\" (known: provider, model, no_model)");
+        assertThat(ModelChoices.declared(workflow(Map.of("judge", choiceOf("fable", notTrue)), Map.of())))
+                .as("a declaration with a problem is none a run can use").isEmpty();
+    }
+
+    /** Only a top-level block can be skipped, so a nested block may not refer to a choice that may name no model. */
+    @Test
+    void aNestedBlock_mayNotReferToAChoiceWithAnOptionThatNamesNoModel() {
+        Map<String, Object> inner = Map.of("type", "simple", "name", "ask",
+                "config", Map.of("command", "Ask", "model_choice", "judge"));
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("switch", "route", Map.of("expression", "a",
+                        "cases", List.of(Map.of("value", "a", "blocks", List.of(inner))))));
+
+        List<RunRequirements.Problem> problems = ModelChoices.problems(workflow);
+
+        assertThat(problems).singleElement().satisfies(problem -> {
+            assertThat(problem.rule()).isEqualTo("invalid-model-choice");
+            assertThat(problem.refuses()).isTrue();
+            assertThat(problem.blockIndex()).isZero();
+            assertThat(problem.nested()).isNotNull();
+            assertThat(problem.message()).isEqualTo("model_choice \"judge\" refers to a choice with an option that"
+                    + " names no model, and only a top-level block can be skipped: move the block to the top level,"
+                    + " or refer to a choice whose options all name a model");
+        });
+        assertThat(ModelChoices.resolve(workflow, Map.of("judge", "fable")).definition()).as("refused whatever the"
+                + " run picks").isSameAs(workflow);
+        assertThat(ModelChoices.problems(workflow(Map.of("judge", judge()), Map.of(), workflow.blocks().getFirst())))
+                .as("a choice whose options all name a model, as before").isEmpty();
+    }
+
+    /**
+     * A question is a gate, and a pick must never make a run pass it unasked: an {@code approval} or
+     * {@code human-input} whose AI actor refers to a choice that may name no model is refused, at the top level too.
+     * A question a person answers reads no model, and a choice whose options all name one is as before.
+     */
+    @Test
+    void aQuestionWithAnAiActor_mayNotReferToAChoiceWithAnOptionThatNamesNoModel() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("approval", "go", Map.of("question", "Go on?", "actor", "ai", "model_choice", "judge")),
+                block("human-input", "ask", Map.of("prompt", "Who?", "actor", " Shadow ", "model_choice", "judge")),
+                block("approval", "maybe", Map.of("question", "Go on?", "actor", "{{ who }}",
+                        "model_choice", "judge")),
+                block("approval", "person", Map.of("question", "Go on?", "model_choice", "judge")),
+                block("approval", "human", Map.of("question", "Go on?", "actor", "human", "model_choice", "judge")),
+                block("simple", "verdict", Map.of("command", "Judge", "model_choice", "judge")));
+
+        List<RunRequirements.Problem> problems = ModelChoices.problems(workflow);
+
+        assertThat(problems).extracting(RunRequirements.Problem::blockIndex).containsExactly(0, 1, 2);
+        assertThat(problems).allSatisfy(problem -> {
+            assertThat(problem.rule()).isEqualTo("invalid-model-choice");
+            assertThat(problem.refuses()).isTrue();
+            assertThat(problem.nested()).isNull();
+            assertThat(problem.message()).isEqualTo("model_choice \"judge\" refers to a choice with an option that"
+                    + " names no model, and this question would not be asked when the run picks it: refer to a"
+                    + " choice whose options all name a model, or let a person answer");
+        });
+        assertThat(ModelChoices.resolve(workflow, Map.of("judge", "fable")).definition()).as("refused whatever the"
+                + " run picks").isSameAs(workflow);
+        WorkflowDefinition person = workflow(Map.of("judge", optionalJudge()), Map.of(), workflow.blocks().get(3));
+        assertThat(ModelChoices.problems(person)).isEmpty();
+        assertThat(ModelChoices.noModel(ModelChoices.resolve(person, null).definition().blocks().getFirst()
+                .getConfig())).as("a question a person answers reads no model: it is asked").isNull();
+        assertThat(ModelChoices.problems(workflow(Map.of("judge", judge()), Map.of(), workflow.blocks().getFirst())))
+                .as("a choice whose options all name a model, as before").isEmpty();
+        Map<String, Object> inner = Map.of("type", "approval", "name", "inner",
+                "config", Map.of("question", "Go on?", "actor", "ai", "model_choice", "judge"));
+        assertThat(ModelChoices.problems(workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("switch", "route", Map.of("expression", "a", "cases", List.of(), "default", List.of(inner))))))
+                .as("a nested question is refused once, as every nested reference is").singleElement()
+                .satisfies(problem -> assertThat(problem.message()).contains("only a top-level block can be"
+                        + " skipped"));
+    }
+
+    @Test
+    void everyPick_withAnOptionThatNamesNoModel_stillCoversTheOptionsThatNameOne() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("none", Map.of("no_model", true));
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        options.put("astra", Map.of("provider", "PI", "model", "openai/gpt-6-astra"));
+        WorkflowDefinition workflow = workflow(Map.of("judge", choiceOf("none", options)), Map.of(),
+                block("simple", "verdict", Map.of("command", "Judge", "model_choice", "judge")));
+
+        assertThat(ModelChoices.everyPick(workflow))
+                .extracting(form -> form.blocks().getFirst().getConfig().get("model"))
+                .containsExactly(null, "claude-fable-5-2", "openai/gpt-6-astra");
+    }
+
     @Test
     void everyPick_isTheDefinitionUnderEachOption() {
         WorkflowDefinition workflow = workflow(Map.of("judge", judge()), Map.of(),

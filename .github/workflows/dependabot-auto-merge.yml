@@ -1,8 +1,10 @@
 # Merge some of Dependabot's pull requests without a reader.
 #
-# Which: a pull request of the groups build-plugins, actions and images of .github/dependabot.yml, which hold patch
-# and minor updates of the Maven build plugins, of the actions and of the base images. Not Jackson, not the test
-# libraries, no major update: those wait for a person.
+# Which: a pull request of the groups build-plugins and actions of .github/dependabot.yml, which hold patch and
+# minor updates of the Maven build plugins and of the actions. Not Jackson, not the test libraries, no major
+# update: those wait for a person. Not the base images either: they are pinned by digest, a newer build of a tag
+# has no version to compare, and the metadata reports it as a major update. So an update of a base image waits for
+# a person, or for the next change that raises the digests.
 #
 # How: this job only turns on GitHub's auto-merge for the pull request. GitHub merges it when the required checks
 # of the branch have passed, and never before. So two settings of the repository are needed, and without them this
@@ -31,7 +33,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Turn on auto-merge
         if: >-
-          contains(fromJSON('["build-plugins", "actions", "images"]'), steps.meta.outputs.dependency-group)
+          contains(fromJSON('["build-plugins", "actions"]'), steps.meta.outputs.dependency-group)
           && steps.meta.outputs.update-type != 'version-update:semver-major'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

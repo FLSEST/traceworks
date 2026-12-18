@@ -48,18 +48,42 @@ public record WorkflowDescription(String id, String name, String description, St
      * A model choice the workflow opens: whoever starts a run picks one option with the input of the choice's name.
      *
      * @param defaultOption the option of a run without a pick
-     * @param options       the options, each {@code name}, {@code provider} and {@code model}, in declaration order
+     * @param options       the options, each {@code name}, {@code provider} and {@code model}, in declaration
+     *                      order; an option that names no model has neither
      * @param usedBy        the blocks that refer to the choice, by name, in definition order
+     * @param readBy        the top-level blocks one of whose texts reads a variable of the choice (the pick, its
+     *                      provider or its model), by name, in definition order: a {@code run_if} that tests the
+     *                      pick, a command that names the model. A block that refers to the choice and reads it is
+     *                      in both lists
      */
-    public record ModelChoice(String name, String defaultOption, List<Option> options, List<String> usedBy) {
+    public record ModelChoice(String name, String defaultOption, List<Option> options, List<String> usedBy,
+                              List<String> readBy) {
 
         public ModelChoice {
             options = List.copyOf(options);
             usedBy = List.copyOf(usedBy);
+            readBy = List.copyOf(readBy);
         }
 
-        /** One option: a provider and a model that belong together. */
-        public record Option(String name, String provider, String model) {}
+        /** What a description says before the blocks that read the choice as a variable. */
+        public static final String READ_BY = "read as a variable by";
+
+        /** A choice no text of the workflow reads as a variable. */
+        public ModelChoice(String name, String defaultOption, List<Option> options, List<String> usedBy) {
+            this(name, defaultOption, options, usedBy, List.of());
+        }
+
+        /** One option: a provider and a model that belong together, or neither for one that names no model. */
+        public record Option(String name, String provider, String model) {
+
+            /** What a description says in place of the provider and the model of an option that names none. */
+            public static final String NO_MODEL = "no model: the blocks that use the choice do not run";
+
+            /** Whether the option names no model: a run that picks it runs none of the blocks that use the choice. */
+            public boolean noModel() {
+                return provider == null;
+            }
+        }
 
         /** How a run picks: the flag with the choice's name. */
         public String pickedWith() {

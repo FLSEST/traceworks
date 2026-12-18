@@ -155,7 +155,7 @@ public final class WorkflowDescriber {
                 modelChoices(definition));
     }
 
-    /** The model choices the workflow declares, each with the blocks that refer to it. */
+    /** The model choices the workflow declares, each with the blocks that refer to it and those that read it. */
     private static List<WorkflowDescription.ModelChoice> modelChoices(WorkflowDefinition definition) {
         List<WorkflowDescription.ModelChoice> choices = new ArrayList<>();
         for (ModelChoices.Choice choice : ModelChoices.declared(definition)) {
@@ -164,15 +164,23 @@ public final class WorkflowDescriber {
                 if (!use.choice().equals(choice.name())) {
                     continue;
                 }
-                String top = definition.blocks().get(use.blockIndex()).getName();
-                String block = top == null || top.isBlank() ? "block " + use.blockIndex() : top;
+                String block = topLevelName(definition, use.blockIndex());
                 usedBy.add(use.nested() == null ? block : block + " › " + use.nested().label());
             }
+            List<String> readBy = ModelChoices.reads(definition).stream()
+                    .filter(read -> read.choice().equals(choice.name()))
+                    .map(read -> topLevelName(definition, read.blockIndex())).toList();
             choices.add(new WorkflowDescription.ModelChoice(choice.name(), choice.defaultOption(),
                     choice.options().stream().map(option -> new WorkflowDescription.ModelChoice.Option(
-                            option.name(), option.provider(), option.model())).toList(), usedBy));
+                            option.name(), option.provider(), option.model())).toList(), usedBy, readBy));
         }
         return choices;
+    }
+
+    /** The name a choice lists a top-level block under: its name, or its position when it has none. */
+    private static String topLevelName(WorkflowDefinition definition, int index) {
+        String name = definition.blocks().get(index).getName();
+        return name == null || name.isBlank() ? "block " + index : name;
     }
 
     /** A default as text: a text as it is, every other value as JSON. */
@@ -357,19 +365,36 @@ public final class WorkflowDescriber {
                 : "workspace writable, its .git read-only";
     }
 
-    /** What a block that refers to a model choice runs with: the default, and what a run may pick instead. */
+    /**
+     * What a block that refers to a model choice runs with: the default, and what a run may pick instead. A default
+     * that names no model says that the block does not run then.
+     */
     private static String modelChoice(Object reference, WorkflowDefinition workflow) {
         for (ModelChoices.Choice choice : ModelChoices.declared(workflow)) {
             if (choice.name().equals(reference)) {
                 ModelChoices.Option standard = choice.option(choice.defaultOption()).orElseThrow();
                 List<String> others = choice.optionNames().stream()
                         .filter(name -> !name.equals(choice.defaultOption())).toList();
-                return "model choice " + choice.name() + ": " + standard.name() + " (provider " + standard.provider()
-                        + ", model " + standard.model() + ") unless the run picks"
+                return "model choice " + choice.name() + ": " + standard.name() + (standard.noModel()
+                        ? " (no model: the block does not run)"
+                        : " (provider " + standard.provider() + ", model " + standard.model() + ")")
+                        + " unless the run picks"
                         + (others.isEmpty() ? " (it has no other option)" : " " + String.join(" or ", others));
             }
         }
         return "model choice " + reference + ": not declared in model_choices";
+    }
+
+    /**
+     * Says that a block does not run when the run picks an option of its choice that names no model, for the
+     * options other than the default, whose line says it already; nothing for a choice without such an option.
+     */
+    private static void withoutModelFact(ModelChoices.Choice choice, List<String> facts) {
+        List<String> without = choice.options().stream().filter(ModelChoices.Option::noModel)
+                .map(ModelChoices.Option::name).filter(name -> !name.equals(choice.defaultOption())).toList();
+        if (!without.isEmpty()) {
+            facts.add("the block does not run when the run picks " + String.join(" or ", without) + " (no model)");
+        }
     }
 
     /**
@@ -405,7 +430,9 @@ public final class WorkflowDescriber {
             facts.add(modelChoice(config.get(ModelChoices.KEY), workflow));
             for (ModelChoices.Choice choice : ModelChoices.declared(workflow)) {
                 if (choice.name().equals(config.get(ModelChoices.KEY))) {
-                    choice.options().forEach(option -> localFact(option.provider(), option.model(), facts));
+                    withoutModelFact(choice, facts);
+                    choice.options().stream().filter(option -> !option.noModel())
+                            .forEach(option -> localFact(option.provider(), option.model(), facts));
                 }
             }
         } else {

@@ -271,8 +271,13 @@ public final class RunRecorder implements RunEvents {
                 ObjectNode choice = choices.putObject(pick.choice());
                 choice.put("option", pick.option());
                 choice.put("default", pick.theDefault());
-                choice.put("provider", pick.provider());
-                choice.put("model", pick.model());
+                if (pick.noModel()) {
+                    // A pick that names no model says so, and has neither provider nor model
+                    choice.put("no_model", true);
+                } else {
+                    choice.put("provider", pick.provider());
+                    choice.put("model", pick.model());
+                }
             }
         }
         if (start.register() != null) {

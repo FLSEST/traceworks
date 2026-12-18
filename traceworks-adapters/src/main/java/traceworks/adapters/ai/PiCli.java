@@ -78,7 +78,7 @@ public final class PiCli implements AiCli {
      * The Pi of the built-in image {@code pi}, against which every fact above was checked; {@code PiCliTest} keeps
      * {@code images/pi/Dockerfile} on it, so that a new Pi is checked before it is installed.
      */
-    static final String VERSION = "1.5.2";
+    static final String VERSION = "1.8.0";
 
     /** The backend of a model without one. */
     static final String DEFAULT_BACKEND = "anthropic";
@@ -90,12 +90,12 @@ public final class PiCli implements AiCli {
      * The script that runs Pi behind a filter: one constant, which takes no prompt text. Pi's JSON stream repeats a
      * tool's arguments with each piece of its output ({@code tool_execution_update}); Pi 0.74.2 also repeated the
      * whole message so far with each streamed piece of it ({@code message_update}), and a 100 KB file written in
-     * 50-character pieces gave 404 MB (Pi 1.5.2 sends only the piece). Nothing reads those two events, and the filter
-     * drops them in the container, before the client holds the output in memory. It keeps every other line as it is
-     * ({@code LC_ALL=C}, {@code -a}: any bytes are text), and ends with Pi's exit code, which it keeps in a fresh file
-     * in the container's own {@code /tmp}, since {@code sh} has no {@code pipefail}. When grep fails (a status above
-     * 1), the output may be cut, and the filter ends with grep's status; when the file cannot be written, it says so
-     * on stderr and ends with 74.
+     * 50-character pieces gave 404 MB (Pi 1.5.2 and 1.8.0 send only the piece). Nothing reads those two events, and
+     * the filter drops them in the container, before the client holds the output in memory. It keeps every other line
+     * as it is ({@code LC_ALL=C}, {@code -a}: any bytes are text), and ends with Pi's exit code, which it keeps in a
+     * fresh file in the container's own {@code /tmp}, since {@code sh} has no {@code pipefail}. When grep fails (a
+     * status above 1), the output may be cut, and the filter ends with grep's status; when the file cannot be written,
+     * it says so on stderr and ends with 74.
      */
     static final String STREAM_FILTER = "rm -f /tmp/traceworks-pi-exit; { \"$@\"; echo $? > /tmp/traceworks-pi-exit; }"
             + " | LC_ALL=C grep -a -v -e '^{\"type\":\"message_update\",' -e '^{\"type\":\"tool_execution_update\",';"

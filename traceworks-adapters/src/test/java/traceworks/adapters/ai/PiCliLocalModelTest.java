@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * A Pi call to a model server of the operator's ({@code local_models}): what Pi is started with, the provider
  * configuration Traceworks writes for it, and what the call gets and reaches. The configuration is compared with
- * what Pi's documentation says of {@code models.json} (Pi 1.5.2: {@code models.md}, "Configure a compatible
+ * what Pi's documentation says of {@code models.json} (Pi 1.5.2 and 1.8.0: {@code models.md}, "Configure a compatible
  * endpoint", and {@code models-configuration.md}); no Pi ran for this test.
  */
 class PiCliLocalModelTest {

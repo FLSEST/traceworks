@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * How the Pi CLI is started:
  * its arguments per call and tool policy, the system prompt in a file, nothing from the workspace, a prompt that is
  * text, and the stream filter in the container. Every fact about the CLI was checked in the image
- * ({@code @earendil-works/pi-coding-agent@1.5.2}, {@link PiCli#VERSION}), offline, against a fake Anthropic API on
+ * ({@code @earendil-works/pi-coding-agent@1.8.0}, {@link PiCli#VERSION}), offline, against a fake Anthropic API on
  * the container's loopback.
  */
 class PiCliTest {
@@ -113,7 +113,7 @@ class PiCliTest {
     }
 
     /**
-     * The thinking level: a valid effort wins, else a level after the model's last {@code :} (Pi 1.5.2 knows
+     * The thinking level: a valid effort wins, else a level after the model's last {@code :} (Pi 1.8.0 knows
      * {@code off}, {@code minimal}, {@code low}, {@code medium}, {@code high}, {@code xhigh} and {@code max}), else a
      * reasoning call's turn limit, else {@value PiCli#DEFAULT_THINKING}. The model keeps its suffix.
      */
@@ -144,7 +144,7 @@ class PiCliTest {
 
         assertThat(dockerfile).containsOnlyOnce("npm install -g @earendil-works/pi-coding-agent@" + PiCli.VERSION
                 + " ");
-        assertThat(PiCli.VERSION).isEqualTo("1.5.2");
+        assertThat(PiCli.VERSION).isEqualTo("1.8.0");
     }
 
     static Stream<Arguments> policies() {
@@ -397,7 +397,7 @@ class PiCliTest {
                 + " carry it").isInstanceOf(IllegalArgumentException.class).hasMessageContaining("backend OpenAI");
     }
 
-    /** Pi 1.5.2 has no web tool: a call with web is one it cannot make, and its capabilities say so. */
+    /** Pi 1.8.0 has no web tool: a call with web is one it cannot make, and its capabilities say so. */
     @Test
     void web_isRefused_piHasNoWebTool() {
         AiCall search = new AiCall(AiCall.Kind.ACTION, "Do it", null, null, null, ToolPolicy.NONE, null, 60,

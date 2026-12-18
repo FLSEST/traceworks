@@ -2,6 +2,8 @@ package traceworks.core.view;
 
 import traceworks.core.container.ImageFacts;
 import traceworks.core.port.BlobStore;
+import traceworks.core.model.SkippedByRunIf;
+import traceworks.core.model.SkippedWithoutModel;
 import traceworks.core.model.StepStatus;
 import traceworks.core.record.AiCallView;
 import traceworks.core.record.CommandView;
@@ -96,6 +98,15 @@ final class StepCards {
         out.append("</h3>\n<p>status <strong>").append(Html.line(step.shownStatus())).append("</strong>");
         if (step.interrupted()) {
             out.append(" (interrupted)");
+        }
+        if (step.status() == StepStatus.SKIPPED) {
+            // The recorded output of a block that run_if skipped names an exit code and reads as a failure: the
+            // status says why, in words of Traceworks; the output below is as recorded
+            String recorded = content.text(step.output());
+            SkippedByRunIf.reason(recorded).ifPresent(reason -> out.append(": ").append(reason));
+            // And a block that did not run because its model choice picked no model: the choice and the option are
+            // names in plain ASCII letters, as SkippedWithoutModel reads them
+            SkippedWithoutModel.reason(recorded).ifPresent(reason -> out.append(": ").append(reason));
         }
         if (run.paused() && step.status() == StepStatus.RUNNING) {
             // The loop a pause stopped between two items: nothing runs, the resume runs the step again

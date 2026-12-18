@@ -109,6 +109,49 @@ class RunHtmlTest {
         assertThat(html).contains(".step.cancelled{border-left-color:var(--muted)}");
     }
 
+    /**
+     * A step that {@code run_if} skipped says so beside its status, in words: the recorded output, which names an
+     * exit code, stays where every output is. A step with another status that printed the same words gets no note.
+     */
+    @Test
+    void aStepSkippedByRunIf_saysWhyBesideItsStatus() {
+        started();
+        emit(new StepStarted(0, "fetch", "shell", 0, false),
+                new OutputRecorded(0, "fetch", "Skipped (run_if: exit 1)"),
+                new StepFinished(0, "fetch", "shell", StepStatus.SKIPPED, "run_if: test -f RELEASE", 5, Map.of()),
+                new StepStarted(1, "summarise", "simple", 1, false),
+                new OutputRecorded(1, "summarise", "Skipped (run_if: exit 1)"),
+                new StepFinished(1, "summarise", "simple", StepStatus.COMPLETED, "i", 5, Map.of()));
+
+        String html = render();
+
+        assertThat(html).contains("status <strong>SKIPPED</strong>: run_if did not hold (its test ended with exit "
+                + "code 1) &middot; ").contains("<pre>Skipped (run_if: exit 1)</pre>");
+        assertThat(html.split("run_if did not hold", -1)).as("only the skipped step says so").hasSize(2);
+    }
+
+    /**
+     * A step that did not run because its model choice picked an option that names no model says so beside its
+     * status; the recorded output stays where every output is. A step with another status that printed the same
+     * words gets no note.
+     */
+    @Test
+    void aStepSkippedForAPickOfNoModel_saysWhyBesideItsStatus() {
+        started();
+        emit(new StepStarted(0, "fetch", "shell", 0, false),
+                new OutputRecorded(0, "fetch", "Skipped (no model: the model choice judge picked none)"),
+                new StepFinished(0, "fetch", "shell", StepStatus.COMPLETED, "i", 5, Map.of()),
+                new StepStarted(1, "summarise", "simple", 1, false),
+                new OutputRecorded(1, "summarise", "Skipped (no model: the model choice judge picked none)"),
+                new StepFinished(1, "summarise", "simple", StepStatus.SKIPPED, null, 0, Map.of()));
+
+        String html = render();
+
+        assertThat(html).contains("status <strong>SKIPPED</strong>: the model choice judge picked none, which names"
+                + " no model &middot; ").contains("<pre>Skipped (no model: the model choice judge picked none)</pre>");
+        assertThat(html.split("which names no model", -1)).as("only the skipped step says so").hasSize(2);
+    }
+
     @Test
     void outputWithMarkup_isEscaped() {
         started();
@@ -830,6 +873,20 @@ class RunHtmlTest {
             assertThat(pick.summary()).isEqualTo("judge = astra (picked): PI openai/gpt-6-<astra>");
             assertThat(pick.theDefault()).isFalse();
         });
+        RunHtmlTest none = new RunHtmlTest();
+        none.recorder.runStarted(new RunStart("wf", "Wf", "/pkg", "digest-1", null, null,
+                "{\"id\":\"wf\",\"blocks\":[]}".getBytes(StandardCharsets.UTF_8), Map.of(),
+                TriggerSource.MANUAL, "operator@box", "0.1.0", "host", null, 16, Map.of(), "/ws", null, null, 128, null,
+                List.of(), null, null, List.of(new traceworks.core.model.ModelPick("judge", "none", null, null,
+                true))));
+        assertThat(none.render()).as("a pick of an option that names no model")
+                .contains("<th>model choice judge</th><td>none (the default): no model</td>");
+        assertThat(none.view().modelChoices()).singleElement().satisfies(pick -> {
+            assertThat(pick.noModel()).isTrue();
+            assertThat(pick.summary()).isEqualTo("judge = none (the default): no model");
+        });
+        assertThat(new String(none.log.readAll().getFirst(), StandardCharsets.UTF_8))
+                .contains("\"model_choices\":{\"judge\":{\"option\":\"none\",\"default\":true,\"no_model\":true}}");
         RunHtmlTest plain = new RunHtmlTest().started();
         assertThat(plain.render()).doesNotContain("model choice");
         assertThat(new String(plain.log.readAll().getFirst(), StandardCharsets.UTF_8))

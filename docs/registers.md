@@ -628,8 +628,17 @@ One line is one JSON object, one per finding of the envelope:
 `traceworks findings <key> show <id>` prints, below the finding, the detail from the run that last reported it
 (`last_seen`): it finds the run in the home, reads the recorded `findings.jsonl` of the last step that left one, and
 prints the entries with the finding's rule and subject. What is under `model` is headed `the model's words, not
-checked`; every value is printed on one line, with control characters made harmless, and cut. When the run is no
-longer in the home, left no `findings.jsonl` or has no entry for the finding, one line says so and the rest is shown.
+checked`; every value is printed on one line, with control characters made harmless, and cut.
+
+The detail is an addition, and no audit has to write it. What the report said of the finding in its envelope (the
+title, the `description`, the evidence) is in the register, and `show` prints the description whole from there,
+line by line, whether or not there is a detail. When the run is no longer in the home, left no `findings.jsonl`
+(`examples/audit-hello` writes none) or has no entry for the finding, one line says that there is no more than the
+fields above, and why (`Detail    no more than the above: run <id> left no findings.jsonl (not every audit writes
+one)`); nothing went wrong then. An audit whose findings need more than a line to be understood puts that text
+into the `description` of the envelope, where it stays when the run folder is gone, and keeps `findings.jsonl` for
+the places and the model's words.
+
 The file is a convention of the audit, not something the register reads: `{{ audit_findings }}`, `state.json`, the
 log and its blobs never hold it. For a script, `findings <key> list --json` prints the listed findings as a JSON
 array, each with the fields it has in `state.json`; the detail is joined from the run's `findings.jsonl` by

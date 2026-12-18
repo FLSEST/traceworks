@@ -173,6 +173,9 @@ class RunIfGateTest {
         assertThat(skipped).isPresent();
         assertThat(skipped.get().getStatus()).isEqualTo(StepStatus.SKIPPED);
         assertThat(skipped.get().getOutput()).isEqualTo("Skipped (run_if: exit 1)");
+        assertThat(traceworks.core.model.SkippedByRunIf.reason(skipped.get().getOutput()))
+                .as("what the gate records is what a view reads as a skip")
+                .contains("run_if did not hold (its test ended with exit code 1)");
         assertThat(skipped.get().getInput()).isEqualTo("run_if: false");
         assertThat(skipped.get().getStartedAt()).isEqualTo(CLOCK.now());
         assertThat(skipped.get().getDurationMs()).isZero();

@@ -58,7 +58,7 @@ limit Who chooses the model of an AI step.
 limit A local model
   quote "Local" is what you declared, not what Traceworks verified.
   says  A local model server is what the operator declared in local_models, which no workflow widens, and is not verified: Traceworks sees only its host:port, plain HTTP to it is not encrypted, and with an older Docker or with Podman an AI container can reach a server on the host past the proxy. The call still gets no provider credential.
-  digest d0e103d682f715ef
+  digest be2c2931cbd35cc1
 
 limit `ai_images` replaces the built-in image.
   quote Traceworks never builds, pulls or inspects it
@@ -114,7 +114,7 @@ limit Pi with a Claude subscription token
 limit Pi and a writable workspace.
   quote but it renames a `.pi/commands/` folder there to `.pi/prompts/` when it starts
   says  With workspace_writable true Pi applies nothing of the workspace's .pi/, but renames a .pi/commands/ folder there to .pi/prompts/ when it starts, and a step before it can have written that folder.
-  digest 187843673cc5a1b8
+  digest f12223375daf52f9
 
 aside Codex is not supported.
   digest 3761c530818c6962

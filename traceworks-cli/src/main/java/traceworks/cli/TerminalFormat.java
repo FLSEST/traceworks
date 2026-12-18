@@ -1,6 +1,8 @@
 package traceworks.cli;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import traceworks.core.model.SkippedByRunIf;
+import traceworks.core.model.SkippedWithoutModel;
 import traceworks.core.port.BlobRef;
 import traceworks.core.port.CommandRunner;
 import traceworks.core.record.RecordedEvent;
@@ -10,8 +12,12 @@ import traceworks.core.register.DecisionAgent;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -19,7 +25,10 @@ import java.util.function.Function;
  * Content (outputs, commands, questions) is shown on one line and cut at {@value #LIMIT} characters; control
  * characters in it, such as terminal escapes, are replaced. One instance formats the events of one run in their
  * order: a stream cut at the output limit is named with the limit its last {@code run.started} or {@code run.resumed}
- * records.
+ * records, the output of a block that {@code run_if} skipped is said as a skip after the test that ended with the
+ * code it names, and the output of a block that did not run because its model choice picked no model is said as a
+ * skip in a run whose last {@code run.started} or {@code run.resumed} records that pick, when it is the first thing
+ * after the start of its step.
  */
 public final class TerminalFormat {
 
@@ -31,6 +40,12 @@ public final class TerminalFormat {
     private final Function<String, Optional<String>> blobText;
     /** The output limit of the run so far, as {@code run.started} and {@code run.resumed} record it. */
     private volatile int outputLimitMib = CommandRunner.OUTPUT_LIMIT_MIB;
+    /** The exit code of the command that ended last in a step that has not finished, by run and step. */
+    private final Map<String, Integer> lastExit = new ConcurrentHashMap<>();
+    /** The picks of no model of the run so far, as {@code run.started} and {@code run.resumed} record them. */
+    private volatile Set<SkippedWithoutModel.Pick> picksOfNoModel = Set.of();
+    /** The run and step whose {@code step.started} was the event before this one; {@code null} after any other. */
+    private volatile String justStarted;
 
     /**
      * @param blobText the text of a blob by its SHA-256; empty for a deleted blob
@@ -62,8 +77,25 @@ public final class TerminalFormat {
             // A record of an earlier version names no limit: it had the default
             outputLimitMib = f.path("output_limit_mib").isInt() ? f.path("output_limit_mib").intValue()
                     : CommandRunner.OUTPUT_LIMIT_MIB;
+            Set<SkippedWithoutModel.Pick> picks = new HashSet<>();
+            f.path("model_choices").properties().forEach(choice -> {
+                if (choice.getValue().path("no_model").asBoolean(false)) {
+                    picks.add(new SkippedWithoutModel.Pick(choice.getKey(),
+                            choice.getValue().path("option").asText()));
+                }
+            });
+            picksOfNoModel = Set.copyOf(picks);
         }
         String step = e.step() == null ? "" : "step " + e.step() + "  ";
+        String inStep = e.run() + " " + e.step();
+        // Whether nothing happened since this step started: only then its output can be that of a skipped block
+        boolean untouched = inStep.equals(justStarted);
+        justStarted = e.type().equals("step.started") ? inStep : null;
+        switch (e.type()) {
+            case "step.command.finished" -> lastExit.put(inStep, f.path("exit_code").asInt(0));
+            case "step.started", "step.finished" -> lastExit.remove(inStep);
+            default -> { }
+        }
         return switch (e.type()) {
             case "run.started" -> seq("run started: ", text(f.path("workflow").path("name")), " (run ",
                     TerminalText.word(shortId(e.run())), ") by ", text(f.path("actor")), through(f), where(f, false));
@@ -77,7 +109,10 @@ public final class TerminalFormat {
             case "step.command.finished" -> seq(step, "exit ", word(f.path("exit_code")), " after "
                     + f.path("duration_ms").asLong() + " ms" + (f.path("timed_out").asBoolean() ? " (timed out)" : ""),
                     truncated(f.path("truncated")), outputCut(f.path("output_cut")));
-            case "step.output" -> seq(step, "output: ", content(e.blob("output")));
+            case "step.output" -> skipped(e.blob("output"), lastExit.get(inStep))
+                    .or(() -> skippedWithoutModel(e.blob("output"), untouched))
+                    .<Object>map(reason -> step + "skipped: " + reason)
+                    .orElseGet(() -> seq(step, "output: ", content(e.blob("output"))));
             case "gate.reported" -> seq(step, "gate ", word(f.path("status")),
                     f.path("category").isNull() || f.path("category").isMissingNode() ? ""
                             : seq(" ", TerminalText.safe(f.path("category").asText())),
@@ -112,6 +147,43 @@ public final class TerminalFormat {
             case "run.checkpoint", "run.status" -> null;
             default -> TerminalText.safe(e.type());
         };
+    }
+
+    /**
+     * Why a block was skipped, when its output is the text the engine records for a block that {@code run_if}
+     * skipped: shown as an output, {@code Skipped (run_if: exit 1)} reads as a failure. The words are Traceworks'
+     * own, with the code read from the text in ASCII digits. The record has no field for the cause, so the text
+     * decides, and only after the test: the command that ended last in the step ended with the code the text names.
+     * A step that prints the same words and ends with 0 is shown with its output.
+     */
+    private Optional<String> skipped(BlobRef output, Integer lastExitCode) {
+        if (output == null || lastExitCode == null) {
+            return Optional.empty();
+        }
+        String text = blobText.apply(output.sha256()).orElse(null);
+        return lastExitCode == SkippedByRunIf.exitCode(text) ? SkippedByRunIf.reason(text) : Optional.empty();
+    }
+
+    /**
+     * Why a block was skipped, when its output is the text the engine records for a block that did not run because
+     * its model choice picked an option that names no model. The record has no field for the cause, so the text
+     * decides, and only with two more facts: the run's last start or resume records that pick as one of no model,
+     * and the output is the first thing after the start of its step, since a skipped block does nothing: no
+     * command, no question, no child run. A step that prints the same words, or that hands on the output of a
+     * child run whose step was skipped, is shown with its output. A child run's steps are judged by the picks of
+     * the run that started first, which is where a child picks from; a choice only the child declares is in no
+     * {@code run.started}, so the output of its skipped step is shown as recorded, and {@code show} says it by the
+     * step's status.
+     *
+     * @param untouched whether the event before this one was the {@code step.started} of the same step
+     */
+    private Optional<String> skippedWithoutModel(BlobRef output, boolean untouched) {
+        if (output == null || !untouched || picksOfNoModel.isEmpty()) {
+            return Optional.empty();
+        }
+        String text = blobText.apply(output.sha256()).orElse(null);
+        return SkippedWithoutModel.of(text).filter(picksOfNoModel::contains)
+                .flatMap(pick -> SkippedWithoutModel.reason(text));
     }
 
     private static Object seq(Object... parts) {

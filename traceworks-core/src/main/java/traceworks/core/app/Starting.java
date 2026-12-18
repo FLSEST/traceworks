@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -313,7 +314,7 @@ final class Starting {
                 runtime == null ? null : new RunStart.Runtime(runtime.name(), runtime.version()),
                 settings.outputLimitMib(), settings.aiImages(), workspace, checkout == null ? null : checkout.checkout().source(),
                 checkout == null ? null : checkout.checkout().sha(), settings.runOutputBudgetMib(), inputsFrom,
-                imageFacts(pkg), settings.aiNetwork(), sealView(seal), modelPicks, handover, settings.localModels(),
+                imageFacts(pkg, inputs, modelPicks), settings.aiNetwork(), sealView(seal), modelPicks, handover, settings.localModels(),
                 project);
     }
 
@@ -330,11 +331,20 @@ final class Starting {
     /**
      * What each image the run may use holds, for the record: the built-in images of this distribution, by name, and
      * the package's own, as {@code ./images/<name>}, each from its Dockerfile.
+     *
+     * <p>A run in which a model choice picked no model lists of the built-in images those it uses
+     * ({@link Images#builtInsOf}): no image of a provider whose steps it does not run, and without any no proxy.
+     * Every other run lists every built-in image, as every version did, so its {@code run.started} keeps its bytes.
      */
-    private List<ImageFacts> imageFacts(LoadedPackage pkg) {
+    private List<ImageFacts> imageFacts(LoadedPackage pkg, Map<String, Object> inputs, List<ModelPick> modelPicks) {
+        Set<String> used = modelPicks.stream().noneMatch(ModelPick::noModel) ? null
+                : Images.builtInsOf(pkg.definition(), preparation.resolver(pkg),
+                WorkflowUses.Picks.of(pkg.definition(), inputs));
         List<ImageFacts> facts = new ArrayList<>();
         for (PackageImage image : containers.builtIns().all()) {
-            facts.add(ImageFacts.of(image.name(), image.dockerfile()));
+            if (used == null || used.contains(image.name())) {
+                facts.add(ImageFacts.of(image.name(), image.dockerfile()));
+            }
         }
         for (PackageImage image : pkg.images().values()) {
             facts.add(ImageFacts.of(ImageCatalog.PACKAGE_IMAGE_PREFIX + image.name(), image.dockerfile()));

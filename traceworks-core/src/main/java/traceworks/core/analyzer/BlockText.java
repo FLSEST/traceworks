@@ -1,11 +1,11 @@
 package traceworks.core.analyzer;
 
+import traceworks.core.engine.ConfigTexts;
 import traceworks.core.engine.ExecutionMode;
 import traceworks.core.engine.NestedBlocks;
 import traceworks.core.model.BlockDefinition;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +22,6 @@ final class BlockText {
 
     private BlockText() {}
 
-    /** Protection against pathologically deep configs; real definitions stay far below it. */
-    private static final int MAX_DEPTH = 12;
-
     /** Keys whose text runs in the shell when the block is a shell block or in shell mode. */
     static final List<String> SHELL_KEYS =
             List.of("command", "condition", "condition_command", "then_command", "else_command");
@@ -34,9 +31,7 @@ final class BlockText {
 
     /** All strings of the config, nested ones included. */
     static List<String> allStrings(BlockDefinition block) {
-        List<String> out = new ArrayList<>();
-        collect(block == null ? null : block.getConfig(), out, 0);
-        return out;
+        return ConfigTexts.all(block == null ? null : block.getConfig());
     }
 
     /** The combined text of a block, for searches where the structure does not matter. */
@@ -123,16 +118,5 @@ final class BlockText {
             if (config.get(key) instanceof String text) texts.add(text);
         }
         return texts;
-    }
-
-    private static void collect(Object value, List<String> out, int depth) {
-        if (value == null || depth > MAX_DEPTH) return;
-        if (value instanceof String text) {
-            out.add(text);
-        } else if (value instanceof Map<?, ?> map) {
-            map.values().forEach(v -> collect(v, out, depth + 1));
-        } else if (value instanceof Collection<?> items) {
-            items.forEach(item -> collect(item, out, depth + 1));
-        }
     }
 }

@@ -64,10 +64,14 @@ question, and by someone who reads what it found.
 
 ## Quick start
 
-Nothing is released yet: there is no download, no artifact in a Maven repository and no image in a registry. The
-way to get Traceworks is to build it from the sources.
+A release is one jar, `traceworks-<version>.jar`, with its SHA-256 beside it, on the
+[releases page](https://github.com/FLSEST/traceworks/releases); the text of each release says how to check the
+download and how to build the same jar from its tag. `java -jar traceworks-<version>.jar` runs it, with Java 21 or
+newer and `docker` or `podman`; the jar holds the Dockerfiles of the built-in images, and the examples and the
+documentation are in the repository. There is no artifact in a Maven repository and no image in a registry.
 
-You need Java 21 or newer, Maven, git, `bash`, and `docker` or `podman`. The first build downloads the Maven plugins and
+The steps below build it from the sources instead, which is also how to work on it. You need Java 21 or newer,
+Maven 3.8.7 or newer, git, `bash`, and `docker` or `podman`. The first build downloads the Maven plugins and
 Jackson, and the first image build downloads a Debian base image and packages, so both need the network once.
 
 ```bash
@@ -257,13 +261,15 @@ in the register folder of the run, `{{ register_dir }}`: `findings.jsonl`, `reso
 
 ## Status
 
-The version is `0.1.0-SNAPSHOT`. There is no release.
+The version is `0.1.0`, the first release: the jar and its checksum are on the releases page, built by the
+CI of this repository from the tag `v0.1.0` (docs/architecture.md, "Releases").
 
 **Built:** the engine and its block types, the check of a package (`check`, `describe`), container runs with
 Docker or Podman, the four built-in images (`shell`, `claude`, `pi`, `egress`), the run record and the ledger with
 `verify`, `show`, `watch`, `run.html` and `diff`, pause and resume, secrets and their redaction, AI steps with
-Claude Code and Pi behind the allowlist proxy, Pi on a model server of the operator's own, model choices, named
-values for shell steps, seals, registers per audit and project with `traceworks findings`, a server for MCP
+Claude Code and Pi behind the allowlist proxy, Pi on a model server of the operator's own, model choices (an
+option may name no model, so a workflow offers its AI steps and still starts without any), named values for
+shell steps, seals, registers per audit and project with `traceworks findings`, a server for MCP
 clients (`traceworks mcp`), the three self-audit packages, the short security check beside them and the two
 testing audits.
 

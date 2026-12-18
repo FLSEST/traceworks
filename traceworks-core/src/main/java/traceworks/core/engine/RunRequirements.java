@@ -227,13 +227,15 @@ public final class RunRequirements {
 
     /**
      * The providers an AI step of this config can run on: every option's of the choice it refers to
-     * ({@link ModelChoices#KEY}), else its own, the workflow's or the default.
+     * ({@link ModelChoices#KEY}), but for the options that name no model, else its own, the workflow's or the
+     * default.
      */
     private static List<String> providersOf(WorkflowDefinition definition, Map<String, Object> config) {
         if (config.get(ModelChoices.KEY) instanceof String name) {
             for (ModelChoices.Choice choice : ModelChoices.declared(definition)) {
                 if (choice.name().equals(name)) {
-                    return choice.options().stream().map(ModelChoices.Option::provider).toList();
+                    return choice.options().stream().filter(option -> !option.noModel())
+                            .map(ModelChoices.Option::provider).toList();
                 }
             }
         }
@@ -316,12 +318,14 @@ public final class RunRequirements {
      * {@code compress-ai}; {@code retry}, {@code conditional} and {@code while} in {@code ai} mode, {@code foreach} in
      * {@code ai} mode when it runs a command per item; {@code approval} and {@code human-input} only with an AI actor
      * ({@code actor: ai} or {@code shadow}, or a placeholder that may resolve to one). Never {@code switch}: its case
-     * blocks read their own.
+     * blocks read their own. And never a block of a run whose model choice picked an option that names no model
+     * ({@link ModelChoices.NoModel}): the run does not run it, so it needs no provider, no image and no credential.
      *
      * @param nested whether the block sits inside another block's config (a switch case)
      */
     public static boolean callsAi(String type, Map<String, Object> config, boolean nested) {
         if (type == null || config == null) return false;
+        if (ModelChoices.noModel(config) != null) return false;
         return switch (type) {
             case "simple" -> !(nested && shellMode(config));
             case "agentic", "compress-ai" -> true;

@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,7 +67,7 @@ class SystemPromptLaunchContainerTest {
         return Stream.of(
                 Arguments.of("claude", List.of("sh", "-c", claude), List.of("\\S+ \\(Claude Code\\)")),
                 Arguments.of("pi", List.of("sh", "-c", PiCli.STREAM_FILTER, "sh", "sh", "-c", pi),
-                        List.of("1\\.5\\.2", "ripgrep 13\\.0\\.0\\b.*", "fd 10\\.5\\.2")));
+                        List.of(Pattern.quote(PiCli.VERSION), "ripgrep 13\\.0\\.0\\b.*", "fd 10\\.5\\.2")));
     }
 
     @AfterEach

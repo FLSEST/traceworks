@@ -21,8 +21,11 @@ import java.util.stream.Collectors;
  *       cannot tell the credential of, with the CLI's own message ({@link ModelBackendRules}). Reported only by an
  *       analyzer that was given the CLIs.</li>
  *   <li>{@code unused-model-choice} ({@code WARNING}): a declared choice no block refers to with
- *       {@code model_choice}; a pick of it changes nothing.</li>
+ *       {@code model_choice} and no text of the workflow reads as a variable; a pick of it changes nothing. A text
+ *       that reads one of the choice's variables ({@code {{ <choice> }}} in a {@code run_if}, above all) uses the
+ *       choice: a parent workflow declares it to test the pick, and its child holds the AI step.</li>
  * </ul>
+ * An option that names no model ({@code {"no_model": true}}) has no provider and no model to judge.
  * A declaration that is not understood, a default that is none of the options and a block that refers to a choice
  * that is not declared are {@code invalid-model-choice}, the run admission's own reasons ({@link RequirementRules}).
  */
@@ -35,9 +38,14 @@ final class ModelChoiceRules {
         BlockConfigSchema.Field providers = TraceworksRules.providerField(BlockConfigSchema.get());
         Set<String> used = ModelChoices.uses(workflow).stream().map(ModelChoices.Use::choice)
                 .collect(Collectors.toSet());
+        Set<String> read = ModelChoices.reads(workflow).stream().map(ModelChoices.Read::choice)
+                .collect(Collectors.toSet());
         for (ModelChoices.Choice choice : ModelChoices.declared(workflow)) {
             for (ModelChoices.Option option : choice.options()) {
                 String where = "model_choices." + choice.name() + ".options." + option.name();
+                if (option.noModel()) {
+                    continue;   // no provider and no model to judge
+                }
                 if (RunRequirements.isCodex(option.provider())) {
                     continue;   // refused by the admission, as invalid-model-choice
                 }
@@ -59,7 +67,7 @@ final class ModelChoiceRules {
                             where + ": " + e.getMessage()));
                 }
             }
-            if (!used.contains(choice.name())) {
+            if (!used.contains(choice.name()) && !read.contains(choice.name())) {
                 out.add(AnalyzerFinding.of("unused-model-choice", Severity.WARNING, -1, null, "model_choices."
                         + choice.name() + " is declared, but no block refers to it with " + ModelChoices.KEY + ": \""
                         + choice.name() + "\" — a pick of it changes nothing; refer to it, or remove it"));

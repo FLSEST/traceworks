@@ -41,7 +41,8 @@ Why it is built this way:
 From the root of a Traceworks checkout, which is the workspace the audit reads:
 
 ```bash
-traceworks images build examples/self-audit/security    # once: the shell, claude, pi, egress and areas images
+traceworks images build examples/self-audit/security    # once: the shell, claude, egress and areas images
+traceworks images build examples/self-audit/security --input judge=astra    # before a run judged by Astra: the pi image too
 traceworks check examples/self-audit/security
 traceworks run examples/self-audit/security --project traceworks                       # judged by Claude Fable 5.2, the default
 traceworks run examples/self-audit/security --project traceworks --input judge=opus    # judged by Claude Opus 5.5
@@ -56,7 +57,8 @@ its model is retired.
 (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`) for `fable` and `opus`, `OPENAI_API_KEY` for `astra`, each stored
 with `traceworks credentials set <NAME>` (see "AI steps" in [docs/cli.md](../../../docs/cli.md)). The start check
 knows the pick: a run judged by Claude needs no `pi` image and no OpenAI key, and a run judged by Astra nothing of
-Claude. `images build` builds the images of every option, since it does not know which one a run will pick.
+Claude. `images build` builds for the default, so without `--input judge=astra` (or `--every-option`, for every option)
+it builds no `pi` image; a run that lacks the image of its pick is refused with the command that builds it.
 
 ## The model that judges
 

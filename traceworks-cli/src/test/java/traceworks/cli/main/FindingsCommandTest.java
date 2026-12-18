@@ -44,6 +44,13 @@ class FindingsCommandTest {
     }
 
     private Result execWith(Map<String, String> env, String... args) {
+        Result printed = printed(env, args);
+        return new Result(printed.code(), traceworks.cli.Unbroken.of(printed.out()),
+                traceworks.cli.Unbroken.of(printed.err()));
+    }
+
+    /** What a command printed as it is, with the lines the terminal's width broke: for a test of the breaking. */
+    private Result printed(Map<String, String> env, String... args) {
         List<String> all = new ArrayList<>(List.of(args));
         all.add("--home");
         all.add(home.toString());
@@ -51,8 +58,7 @@ class FindingsCommandTest {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int code = Main.run(all.toArray(String[]::new), new PrintStream(out, true, StandardCharsets.UTF_8),
                 new PrintStream(err, true, StandardCharsets.UTF_8), env, work, null, RuntimeSource.NONE);
-        return new Result(code, traceworks.cli.Unbroken.of(out.toString(StandardCharsets.UTF_8)),
-                traceworks.cli.Unbroken.of(err.toString(StandardCharsets.UTF_8)));
+        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
     /** An audit package whose report step prints an envelope with one finding per subject. */
@@ -128,6 +134,64 @@ class FindingsCommandTest {
         assertThat(show.code()).as(show.err()).isZero();
         assertThat(show.out()).contains("Status    RESOLVED", "About     over the limit", "Tags      size, legacy")
                 .containsPattern("(?m)^Resolved  \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$");
+    }
+
+    /** An audit package whose one finding has {@code description} as its description. */
+    private Path auditPackageAbout(String description) throws IOException {
+        return auditPackageWith("hello", "{\"snapshotComplete\":true,\"findings\":[{\"ruleKey\":\"size\",\"subject\":"
+                + "\"A.java\",\"severity\":\"MEDIUM\",\"title\":\"Big A.java\",\"description\":"
+                + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(description) + "}]}");
+    }
+
+    private static final Map<String, String> TESTER = Map.of("TRACEWORKS_ACTOR", "tester");
+
+    /**
+     * The description is the text {@code show} is asked for, and the register holds it whole: it is printed whole,
+     * however long, also when the run recorded no detail file. A line of it too long for the terminal goes on
+     * behind the mark, as every text from outside does.
+     */
+    @Test
+    void show_printsTheDescriptionWhole_howeverLong() throws IOException {
+        StringBuilder sentence = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            sentence.append(i == 0 ? "" : " ").append("word").append(i);
+        }
+        String description = sentence + " and the end.";
+        Result run = run(auditPackageAbout(description));
+        assertThat(run.code()).as(run.out() + run.err()).isZero();
+        String id = exec("findings", "hello", "list").out().substring(0, 8);
+
+        Result show = exec("findings", "hello", "show", id);
+        Result printed = printed(TESTER, "findings", "hello", "show", id);
+
+        assertThat(show.code()).as(show.err()).isZero();
+        assertThat(description.length()).as("the case: far beyond the cut of a line").isGreaterThan(2000);
+        assertThat(show.out()).contains("\nAbout     " + description + "\n");
+        assertThat(printed.out().lines()).as("no line is wider than the terminal")
+                .allSatisfy(line -> assertThat(line.length()).isLessThanOrEqualTo(80));
+    }
+
+    /**
+     * A description of several lines keeps them: each is a marked line under {@code About}, an empty one too, and
+     * the blanks a line begins with stay. What a terminal would obey does not: a control character is replaced,
+     * and a text padded to cross the terminal's line never starts a line without the mark.
+     */
+    @Test
+    void show_keepsTheLinesOfADescription_andNothingATerminalObeys() throws IOException {
+        String description = "The check is lexical.\r\n\n  1. a link gets past it \u001b[2J‮\n\tthen the mount\n"
+                + traceworks.cli.Forged.BLANKS + "\n";
+        Result run = run(auditPackageAbout(description));
+        assertThat(run.code()).as(run.out() + run.err()).isZero();
+        String id = exec("findings", "hello", "list").out().substring(0, 8);
+
+        Result printed = printed(TESTER, "findings", "hello", "show", id);
+
+        assertThat(printed.code()).as(printed.err()).isZero();
+        assertThat(printed.out()).contains("\nAbout\n  | The check is lexical.\n  | \n"
+                        + "  |   1. a link gets past it ?[2J?\n  |  then the mount\n  | x")
+                .doesNotContain("\u001b").doesNotContain("‮").doesNotContain("\r").doesNotContain("\t");
+        traceworks.cli.Forged.assertNeverStartsATerminalLine(printed.out());
+        assertThat(printed.out().lines()).allSatisfy(line -> assertThat(line.length()).isLessThanOrEqualTo(80));
     }
 
     /**
@@ -241,7 +305,9 @@ class FindingsCommandTest {
 
         assertThat(noFile.code()).as(noFile.err()).isZero();
         assertThat(noFile.out()).contains("Occurrences 1").containsPattern(
-                "Detail    none: run [0-9a-f-]{36} recorded no findings.jsonl\\n");
+                "Detail    no more than the above: run [0-9a-f-]{36} left no findings.jsonl "
+                        + "\\(not every audit writes one\\)\\n");
+        assertThat(noFile.out()).as("nothing went wrong, and nothing reads as if").doesNotContain("none:");
 
         try (var runs = Files.list(home.resolve("runs"))) {
             for (Path folder : runs.toList()) {
@@ -254,7 +320,7 @@ class FindingsCommandTest {
 
         assertThat(gone.code()).as(gone.err()).isZero();
         assertThat(gone.out()).contains("Occurrences 1").containsPattern(
-                "Detail    none: run [0-9a-f-]{36} is not in this home\\n");
+                "Detail    no more than the above: run [0-9a-f-]{36} is not in this home\\n");
     }
 
     /** {@code list --json} is the listed findings as state.json has them, for a script. */

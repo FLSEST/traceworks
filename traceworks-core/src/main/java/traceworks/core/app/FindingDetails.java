@@ -63,7 +63,7 @@ public final class FindingDetails {
         }
         FileView file = file(view);
         if (file == null) {
-            return missing(runId, "recorded no " + FILE);
+            return missing(runId, "left no " + FILE + " (not every audit writes one)");
         }
         if (file.blob() == null) {
             return missing(runId, "did not store its " + FILE + " (" + file.reason() + ")");

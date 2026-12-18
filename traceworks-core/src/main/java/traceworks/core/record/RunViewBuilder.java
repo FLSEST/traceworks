@@ -125,8 +125,11 @@ final class RunViewBuilder {
                 run.runStarted = EventChain.sha256Hex(e.raw());
                 for (Map.Entry<String, JsonNode> choice : e.fields().path("model_choices").properties()) {
                     JsonNode pick = choice.getValue();
+                    // A pick that names no model says so, and has neither provider nor model
+                    boolean noModel = pick.path("no_model").asBoolean(false);
                     run.modelChoices.add(new ModelPick(choice.getKey(), text(pick, "option"),
-                            text(pick, "provider"), text(pick, "model"), pick.path("default").asBoolean()));
+                            noModel ? null : text(pick, "provider"), noModel ? null : text(pick, "model"),
+                            pick.path("default").asBoolean()));
                 }
                 for (Map.Entry<String, JsonNode> cli : e.fields().path("ai_hosts").properties()) {
                     List<String> hosts = new ArrayList<>();

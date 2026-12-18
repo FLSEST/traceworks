@@ -618,9 +618,7 @@ public final class FindingsCommand implements Command {
         TerminalText.println(out, "Rule      ", TerminalText.oneLine(f.ruleKey()));
         TerminalText.println(out, "Subject   ", TerminalText.oneLine(f.subject()));
         TerminalText.println(out, "Title     ", TerminalText.oneLine(f.title()));
-        if (f.description() != null) {
-            TerminalText.println(out, "About     ", TerminalText.oneLine(f.description()));
-        }
+        about(out, f.description());
         if (f.evidence() != null) {
             TerminalText.println(out, "Evidence  ", TerminalText.oneLine(f.evidence()),
                     f.unverifiedEvidence() ? " (unverified)" : "");
@@ -679,6 +677,32 @@ public final class FindingsCommand implements Command {
         return null;
     }
 
+    /**
+     * The description of a finding, whole: it is the text {@code show} is asked for, the register holds all of it
+     * (a report's description has a bound of its own), and no file of a run needs to be there for it. One line of
+     * text stands behind {@code About} and goes on behind the mark where the terminal's line ends; a description of
+     * several lines keeps them, each a marked line below {@code About} ({@link TerminalText#block}). Either way it
+     * is a text from outside: its control characters are replaced, and no part of it starts a line without the
+     * mark. A line break of any spelling is one; the empty lines around the text go.
+     */
+    private static void about(PrintStream out, String description) {
+        if (description == null) {
+            return;
+        }
+        String text = description.replace("\r\n", "\n").replace('\r', '\n').stripTrailing()
+                .replaceFirst("\\A(?:[ \\t]*\\n)+", "");
+        if (text.isBlank()) {
+            return;
+        }
+        if (text.indexOf('\n') < 0) {
+            // A tab is no control character to replace here: it is a blank, as it is in a line of a block
+            TerminalText.println(out, "About     ", TerminalText.safe(text.replace('\t', ' ')));
+            return;
+        }
+        out.println("About");
+        TerminalText.block("  ", text).forEach(out::println);
+    }
+
     /** The fields of a place that have a line of their own form; every other one is printed by its name. */
     private static final List<String> PLACE = List.of("file", "line", "quote", "model");
 
@@ -687,10 +711,14 @@ public final class FindingsCommand implements Command {
      * file, the line and the quoted line, then every other field the audit's tool wrote, by its name. What is under
      * {@code model} are a model's words: they are marked as such, since nothing checked them. Like everything from a
      * run, each value is printed on one line, made harmless for a terminal and cut.
+     *
+     * <p>The detail is an addition. Where there is none, one line says so and why, in words that do not read as a
+     * failure: the fields above are what the register holds, and they are whole. The line is not left out, since
+     * silence would not tell an audit that writes no such file from a run that is gone.
      */
     private static void detail(PrintStream out, FindingDetails.Detail detail) {
         if (detail.missing() != null) {
-            TerminalText.println(out, "Detail    none: ", TerminalText.oneLine(detail.missing()));
+            TerminalText.println(out, "Detail    no more than the above: ", TerminalText.oneLine(detail.missing()));
             return;
         }
         TerminalText.println(out, "Detail    from " + FindingDetails.FILE + " of run ",

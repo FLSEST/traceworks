@@ -1,6 +1,7 @@
 package traceworks.core.engine;
 
 import traceworks.core.context.BlockAiSettings;
+import traceworks.core.context.PlaceholderSyntax;
 import traceworks.core.model.BlockDefinition;
 import traceworks.core.model.ModelPick;
 import traceworks.core.model.WorkflowDefinition;
@@ -20,6 +21,14 @@ import java.util.regex.Pattern;
  * {@code provider} and {@code model}. Whoever starts the run picks one option by its name, as the run input of the
  * choice's name; without a pick the default holds; anything else is refused.
  *
+ * <p>An option may also name no model: exactly {@code {"no_model": true}}. A run that picks it runs none of the
+ * top-level blocks that refer to the choice, so a workflow can offer its AI steps as an option and still start
+ * without a credential and without the provider's image. A question is no such step: an {@code approval} or
+ * {@code human-input} whose AI actor refers to a choice with such an option is refused, since a pick must never make
+ * a run pass a gate unasked. {@link #resolve} marks such a block ({@link NoModel}), and
+ * everything that reads the definition a run runs takes a marked block for one that makes no AI call
+ * ({@link RunRequirements#callsAi}).
+ *
  * <p>{@link #resolve} is the one place that decides: it reads the pick from the inputs a run starts with, never from
  * anything a step made, and returns the definition as the run runs it, every {@value #KEY} replaced by the picked
  * option's {@code provider} and {@code model}. Whatever reads a provider or a model after it (the admission, the
@@ -27,7 +36,8 @@ import java.util.regex.Pattern;
  * no choice and refers to none comes back as it is.
  *
  * <p>A run also gets three variables per choice, set after its inputs so that none replaces them: the choice's name
- * (the picked option), {@code <name>_provider} and {@code <name>_model}.
+ * (the picked option), {@code <name>_provider} and {@code <name>_model}; the last two are empty texts for a pick
+ * that names no model.
  */
 public final class ModelChoices {
 
@@ -44,13 +54,43 @@ public final class ModelChoices {
     private static final Pattern CHOICE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Pattern OPTION_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
     private static final Set<String> CHOICE_KEYS = Set.of("default", "options");
-    private static final Set<String> OPTION_KEYS = Set.of("provider", "model");
+    /** The key of an option that names no model: its only key, with the value {@code true}. */
+    public static final String NO_MODEL = "no_model";
+
+    private static final Set<String> OPTION_KEYS = Set.of("provider", "model", NO_MODEL);
 
     private ModelChoices() {
     }
 
-    /** One option of a choice: a provider and a model that belong together. */
-    public record Option(String name, String provider, String model) {}
+    /**
+     * One option of a choice: a provider and a model that belong together, or no model at all.
+     *
+     * @param provider the provider; {@code null} for an option that names no model
+     * @param model    the model; {@code null} for an option that names no model
+     */
+    public record Option(String name, String provider, String model) {
+
+        /** Whether the option names no model: a run that picks it runs none of the blocks that refer to its choice. */
+        public boolean noModel() {
+            return provider == null;
+        }
+    }
+
+    /**
+     * The mark of a top-level block that does not run, in the definition a run runs: the block refers to a choice,
+     * and the run picked an option of it that names no model. {@link #resolve} puts it under {@value #KEY} in place
+     * of the choice's name. No workflow file can write it: a file holds texts, numbers, booleans, lists and objects
+     * there, and the mark is none of them. So no file turns an AI step into one the start check does not ask for.
+     *
+     * @param choice the choice the block refers to
+     * @param option the picked option, which names no model
+     */
+    public record NoModel(String choice, String option) {}
+
+    /** The mark of a block that does not run because its choice picked no model; {@code null} for any other config. */
+    public static NoModel noModel(Map<String, Object> config) {
+        return config != null && config.get(KEY) instanceof NoModel mark ? mark : null;
+    }
 
     /**
      * A declared choice.
@@ -85,6 +125,14 @@ public final class ModelChoices {
     public record Use(int blockIndex, NestedBlocks.Nested nested, String choice) {}
 
     /**
+     * A top-level block one of whose texts reads a variable of a choice.
+     *
+     * @param blockIndex the top-level block; a text of a block nested in it counts as its own
+     * @param choice     the declared choice whose pick, provider or model the text reads
+     */
+    public record Read(int blockIndex, String choice) {}
+
+    /**
      * What {@link #resolve} made of a definition and a run's inputs.
      *
      * @param definition the definition as the run runs it; the one given when there are problems
@@ -106,8 +154,9 @@ public final class ModelChoices {
             Map<String, String> variables = new LinkedHashMap<>();
             for (ModelPick pick : picks) {
                 variables.put(pick.choice(), pick.option());
-                variables.put(pick.choice() + PROVIDER_SUFFIX, pick.provider());
-                variables.put(pick.choice() + MODEL_SUFFIX, pick.model());
+                // A pick that names no model has neither: empty texts, so a step that reads them still resolves
+                variables.put(pick.choice() + PROVIDER_SUFFIX, pick.noModel() ? "" : pick.provider());
+                variables.put(pick.choice() + MODEL_SUFFIX, pick.noModel() ? "" : pick.model());
             }
             return variables;
         }
@@ -158,18 +207,53 @@ public final class ModelChoices {
     }
 
     /**
+     * Every top-level block that reads a declared choice as a variable, in definition order and per block in the
+     * order of the declarations: a text of its configuration, the texts of nested blocks included, holds a
+     * placeholder of the pick ({@code {{ <choice> }}}), of its provider or of its model. A parent workflow declares a
+     * choice to test the pick in a {@code run_if} while its child holds the AI step, so such a read is a use of the
+     * choice: the one rule of {@code check} ({@code unused-model-choice}) and of {@code describe}.
+     */
+    public static List<Read> reads(WorkflowDefinition definition) {
+        List<Read> reads = new ArrayList<>();
+        List<Choice> declared = declared(definition);
+        List<BlockDefinition> blocks = definition.blocks();
+        for (int i = 0; i < blocks.size(); i++) {
+            BlockDefinition block = blocks.get(i);
+            if (block == null) {
+                continue;
+            }
+            List<String> keys = PlaceholderSyntax.keysIn(String.join("\n", ConfigTexts.all(block.getConfig())));
+            for (Choice choice : declared) {
+                if (keys.contains(choice.name()) || keys.contains(choice.name() + PROVIDER_SUFFIX)
+                        || keys.contains(choice.name() + MODEL_SUFFIX)) {
+                    reads.add(new Read(i, choice.name()));
+                }
+            }
+        }
+        return reads;
+    }
+
+    /**
      * What is wrong with the declaration and with the blocks that refer to it, as problems the run admission refuses
      * the workflow for ({@value #RULE}): a declaration that is not understood completely, a default that is none of
      * the options, a name a run sets itself, a {@code default_context} entry of a choice's name or of one of its two
      * other variables, two choices that would set the same variable, a block that sets a variable of a choice, a
-     * block that refers to a choice that is not declared, and a block that names {@code provider} or {@code model}
-     * next to {@value #KEY}.
+     * block that refers to a choice that is not declared, a block that names {@code provider} or {@code model}
+     * next to {@value #KEY}, a nested block that refers to a choice with an option that names no model, and an
+     * {@code approval} or {@code human-input} whose AI actor refers to such a choice.
      */
     public static List<RunRequirements.Problem> problems(WorkflowDefinition definition) {
         List<RunRequirements.Problem> problems = new ArrayList<>();
         definition.modelChoices().forEach((name, raw) -> declarationProblems(definition, name, raw)
                 .forEach(message -> problems.add(new RunRequirements.Problem(RULE, true, -1, null, message))));
         Set<String> names = definition.modelChoices().keySet();
+        Set<String> mayNameNoModel = new java.util.LinkedHashSet<>();
+        definition.modelChoices().forEach((name, raw) -> {
+            if (raw instanceof Map<?, ?> choice && choice.get("options") instanceof Map<?, ?> options
+                    && options.values().stream().anyMatch(ModelChoices::namesNoModel)) {
+                mayNameNoModel.add(name);
+            }
+        });
         Map<String, String> owners = variableOwners(names);
         for (String name : names) {
             for (String variable : variablesOf(name)) {
@@ -196,14 +280,35 @@ public final class ModelChoices {
                 continue;
             }
             reference(block.getConfig(), names, index, null, problems);
+            // A question is a gate: a pick of no model would skip it, and the run would pass it unasked
+            if (block.getType() != null && QUESTIONS.contains(block.getType())
+                    && block.getConfig().get(KEY) instanceof String name
+                    && mayNameNoModel.contains(name)
+                    && RunRequirements.callsAi(block.getType(), block.getConfig(), false)) {
+                problems.add(new RunRequirements.Problem(RULE, true, index, null, KEY + " \"" + name
+                        + "\" refers to a choice with an option that names no model, and this question would not"
+                        + " be asked when the run picks it: refer to a choice whose options all name a model, or"
+                        + " let a person answer"));
+            }
             NestedBlocks.visit(block.getConfig(), nested -> {
                 if (nested.config() != null) {
                     reference(nested.config(), names, index, nested, problems);
+                    // Only a top-level block can be skipped (run_if has the same bound), so a nested block could
+                    // not be kept from running when the run picks no model
+                    if (nested.config().get(KEY) instanceof String name && mayNameNoModel.contains(name)) {
+                        problems.add(new RunRequirements.Problem(RULE, true, index, nested, KEY + " \"" + name
+                                + "\" refers to a choice with an option that names no model, and only a top-level"
+                                + " block can be skipped: move the block to the top level, or refer to a choice"
+                                + " whose options all name a model"));
+                    }
                 }
             });
         }
         return problems;
     }
+
+    /** The blocks that ask a question; with an AI actor ({@code actor: ai} or {@code shadow}) a model takes part. */
+    private static final Set<String> QUESTIONS = Set.of("approval", "human-input");
 
     /** The three variables a run sets for a choice of this name. */
     private static List<String> variablesOf(String choice) {
@@ -289,8 +394,8 @@ public final class ModelChoices {
     private static void reference(Map<String, Object> config, Set<String> declared, int index,
                                   NestedBlocks.Nested nested, List<RunRequirements.Problem> problems) {
         Object value = config.get(KEY);
-        if (value == null) {
-            return;
+        if (value == null || value instanceof NoModel) {
+            return;   // no reference, or the mark of a definition a run runs, which no file can write
         }
         if (!(value instanceof String name) || name.isBlank()) {
             problems.add(new RunRequirements.Problem(RULE, true, index, nested, KEY + " must be the name of a choice"
@@ -344,6 +449,10 @@ public final class ModelChoices {
         }
         options.forEach((optionName, option) -> option(where + ".options." + optionName, optionName, option,
                 problems));
+        if (options.values().stream().allMatch(ModelChoices::namesNoModel)) {
+            problems.add(where + ": every option names no model, so no run could run the steps that refer to the"
+                    + " choice: add an option with a provider and a model, or remove the choice");
+        }
         if (!(choice.get("default") instanceof String defaultOption)) {
             problems.add(where + ".default must name one of the options (" + names(options) + ")");
         } else if (!options.containsKey(defaultOption)) {
@@ -364,8 +473,22 @@ public final class ModelChoices {
         }
         for (Object key : option.keySet()) {
             if (!OPTION_KEYS.contains(String.valueOf(key))) {
-                problems.add(where + " has the unknown key \"" + key + "\" (known: provider, model)");
+                problems.add(where + " has the unknown key \"" + key + "\" (known: provider, model, " + NO_MODEL
+                        + ")");
             }
+        }
+        if (namesNoModel(option)) {
+            if (!Boolean.TRUE.equals(option.get(NO_MODEL))) {
+                problems.add(where + "." + NO_MODEL + " must be true: an option that names no model is exactly {\""
+                        + NO_MODEL + "\": true}");
+            }
+            for (String key : List.of("provider", "model")) {
+                if (option.containsKey(key)) {
+                    problems.add(where + " has " + NO_MODEL + " next to " + key + ": an option names a provider and"
+                            + " a model, or no model, so remove " + key + " or " + NO_MODEL);
+                }
+            }
+            return;
         }
         for (String key : List.of("provider", "model")) {
             if (!(option.get(key) instanceof String value) || value.isBlank()) {
@@ -379,6 +502,11 @@ public final class ModelChoices {
                         + " — use CLAUDE or PI");
             }
         }
+    }
+
+    /** Whether an option, as written, is one that names no model: an object with the key {@value #NO_MODEL}. */
+    private static boolean namesNoModel(Object option) {
+        return option instanceof Map<?, ?> written && written.containsKey(NO_MODEL);
     }
 
     private static String names(Map<?, ?> options) {
@@ -397,7 +525,8 @@ public final class ModelChoices {
         List<Option> options = new ArrayList<>();
         ((Map<?, ?>) raw.get("options")).forEach((optionName, option) -> {
             Map<?, ?> pair = (Map<?, ?>) option;
-            options.add(new Option((String) optionName, ((String) pair.get("provider")).strip(),
+            options.add(namesNoModel(pair) ? new Option((String) optionName, null, null)
+                    : new Option((String) optionName, ((String) pair.get("provider")).strip(),
                     ((String) pair.get("model")).strip()));
         });
         return new Choice(name, (String) raw.get("default"), options);
@@ -409,6 +538,10 @@ public final class ModelChoices {
      * <p>The pick of a choice is the input of its name, a text that names one of its options; without such an input
      * the default. The inputs are those a run starts with: for a child run, those of the run that started first, so
      * that no step of a parent chooses a child's model.
+     *
+     * <p>A top-level block that refers to a choice whose pick names no model, and that would make an AI call with
+     * it, is marked ({@link NoModel}) and gets neither {@code provider} nor {@code model}: the run does not run it.
+     * A block that makes no AI call reads no model, so the reference has no effect on it, as with any other pick.
      *
      * @param inputs the inputs the run starts with; {@code null} for none
      */
@@ -457,7 +590,7 @@ public final class ModelChoices {
     /**
      * The definition under every single pick: for each option of each choice, the definition a run that picks it
      * runs (the other choices at their defaults), and the one of a run that picks nothing. For whoever must know
-     * everything any run of the package could use, such as the images to build. A definition without a usable
+     * everything any run of the package could use, such as the names a record redacts. A definition without a usable
      * declaration is the only entry.
      */
     public static List<WorkflowDefinition> everyPick(WorkflowDefinition definition) {
@@ -484,19 +617,33 @@ public final class ModelChoices {
     }
 
     private static BlockDefinition applied(BlockDefinition block, Map<String, Option> picked) {
+        Map<String, Object> config = appliedConfig(block.getConfig(), picked);
+        if (noModel(config) != null && noModel(block.getConfig()) == null
+                && !RunRequirements.callsAi(block.getType(), block.getConfig(), false)) {
+            config.remove(KEY);   // the block reads no model: the reference has no effect on it
+        }
         BlockDefinition copy = BlockDefinition.builder().type(block.getType()).name(block.getName())
-                .config(appliedConfig(block.getConfig(), picked)).build();
+                .config(config).build();
         block.unknownFields().forEach(copy::putUnknownField);
         return copy;
     }
 
-    /** A copy of the config with the picked option in place of {@value #KEY}, in the blocks nested in it too. */
+    /**
+     * A copy of the config with the picked option in place of {@value #KEY}, in the blocks nested in it too: its
+     * provider and model, or the mark of a pick that names no model. A mark that is there stays. A nested block
+     * never gets a mark: {@link #problems} refuses its reference to a choice that may name no model.
+     */
     private static Map<String, Object> appliedConfig(Map<String, Object> config, Map<String, Option> picked) {
         Map<String, Object> copy = new LinkedHashMap<>(config);
-        if (copy.remove(KEY) instanceof String name) {
+        if (copy.get(KEY) instanceof String name) {
             Option option = picked.get(name);
-            copy.put(BlockAiSettings.PROVIDER_KEY, option.provider());
-            copy.put(BlockAiSettings.MODEL_KEY, option.model());
+            if (option.noModel()) {
+                copy.put(KEY, new NoModel(name, option.name()));
+            } else {
+                copy.remove(KEY);
+                copy.put(BlockAiSettings.PROVIDER_KEY, option.provider());
+                copy.put(BlockAiSettings.MODEL_KEY, option.model());
+            }
         }
         if (copy.get("cases") instanceof List<?> cases) {
             List<Object> appliedCases = new ArrayList<>();

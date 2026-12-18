@@ -18,6 +18,7 @@ import java.util.Map;
 
 import static traceworks.core.engine.ModelChoicesTest.block;
 import static traceworks.core.engine.ModelChoicesTest.judge;
+import static traceworks.core.engine.ModelChoicesTest.optionalJudge;
 import static traceworks.core.engine.ModelChoicesTest.workflow;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -268,6 +269,224 @@ class ModelChoiceEngineTest {
         assertThat(outcome.error()).startsWith("workflow refused: ").contains("Block 1 \"ask\": model \"{{ m }}\""
                 + " holds a placeholder, which no run resolves").contains("model_choices");
         assertThat(outcome.steps()).extracting(StepResult::getOutput).isEmpty();
+    }
+
+    private static WorkflowDefinition optionalJudging(Map<String, Object> verdictConfig) {
+        Map<String, Object> verdict = new java.util.HashMap<>(Map.of("command", "Judge it", "model_choice", "judge"));
+        verdict.putAll(verdictConfig);
+        return workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("simple", "verdict", verdict),
+                block("shell", "report", Map.of("command", "report {{ judge }} [{{ judge_provider }}]"
+                        + " [{{ judge_model }}] \"$VERDICT\"", "values", Map.of("VERDICT",
+                        "{{ block.verdict.output }}"))));
+    }
+
+    /**
+     * A block whose choice picked an option that names no model does not run: its step is skipped with a fixed text,
+     * nothing is called, and the next block reads the text and the three variables.
+     */
+    @Test
+    void aBlockWhoseChoicePickedNoModel_isSkipped_andTheNextBlockReadsItsText() {
+        RunOutcome outcome = engine.run(optionalJudging(Map.of()), null, options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(claude.actionRequests()).isEmpty();
+        assertThat(pi.actionRequests()).isEmpty();
+        StepResult verdict = outcome.steps().getFirst();
+        assertThat(verdict.getStatus()).isEqualTo(traceworks.core.model.StepStatus.SKIPPED);
+        assertThat(verdict.getOutput()).isEqualTo("Skipped (no model: the model choice judge picked none)");
+        assertThat(verdict.getMetadata()).as("no model is named for a step no model takes part in")
+                .doesNotContainKeys("provider", "model", "requestedModel");
+        assertThat(commands.commands()).containsExactly("report none [] [] \"$VERDICT\"");
+        assertThat(commands.requests().getLast().values()).as("the next block reads the fixed text")
+                .containsOnly(Map.entry("VERDICT", "Skipped (no model: the model choice judge picked none)"));
+        assertThat(events.of(traceworks.core.port.RunEvent.StepStarted.class).getFirst().ai())
+                .as("the step is no AI step in this run").isFalse();
+        assertThat(events.of(traceworks.core.port.RunEvent.StepFinished.class).getFirst().status())
+                .isEqualTo(traceworks.core.model.StepStatus.SKIPPED);
+    }
+
+    /** The skip comes before {@code run_if}: its test is not run, so the text names the pick, not an exit code. */
+    @Test
+    void theRunIfOfASkippedBlock_isNotRun() {
+        RunOutcome outcome = engine.run(optionalJudging(Map.of("run_if", "test -s findings.txt")), null,
+                options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(commands.commands()).as("only the report: no run_if test").hasSize(1).first().asString()
+                .startsWith("report none");
+        assertThat(outcome.steps().getFirst().getOutput())
+                .isEqualTo("Skipped (no model: the model choice judge picked none)");
+    }
+
+    /** With the option that names a model picked, the same workflow runs its step, with its run_if first. */
+    @Test
+    void withAModelPicked_theSameBlockRuns() {
+        commands.on("test -s", "");
+
+        RunOutcome outcome = engine.run(optionalJudging(Map.of("run_if", "test -s findings.txt")),
+                Map.of("judge", "fable"), options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(models(claude)).containsExactly("claude-fable-5-2");
+        assertThat(commands.commands()).containsExactly("test -s findings.txt",
+                "report fable [CLAUDE] [claude-fable-5-2] \"$VERDICT\"");
+        assertThat(commands.requests().getLast().values()).containsOnly(Map.entry("VERDICT", "claude says"));
+        assertThat(events.of(traceworks.core.port.RunEvent.StepStarted.class).getFirst().ai()).isTrue();
+    }
+
+    /** A wrapper whose AI step refers to the choice is skipped as a whole: no item, no attempt, no condition. */
+    @Test
+    void aWrapperWhoseAiStepRefersToTheChoice_isSkippedAsAWhole() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("foreach", "each", Map.of("execution_mode", "ai", "items", List.of("a", "b"),
+                        "command", "Judge {{ item }}", "model_choice", "judge")),
+                block("retry", "again", Map.of("execution_mode", "ai", "command", "Try it", "max_attempts", 2,
+                        "model_choice", "judge")),
+                block("while", "loop", Map.of("execution_mode", "ai", "condition", "go on?", "command", "Step",
+                        "max_iterations", 2, "model_choice", "judge")),
+                block("conditional", "cond", Map.of("execution_mode", "ai", "condition", "is it so?",
+                        "then_command", "then", "else_command", "else", "model_choice", "judge")),
+                block("agentic", "act", Map.of("goal", "Do it", "tools", "none", "max_iterations", 1,
+                        "model_choice", "judge")),
+                block("shell", "report", Map.of("command", "report done")));
+
+        RunOutcome outcome = engine.run(workflow, null, options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(outcome.steps()).hasSize(6);
+        assertThat(outcome.steps().subList(0, 5)).allSatisfy(step -> {
+            assertThat(step.getStatus()).isEqualTo(traceworks.core.model.StepStatus.SKIPPED);
+            assertThat(step.getOutput()).isEqualTo("Skipped (no model: the model choice judge picked none)");
+        });
+        assertThat(claude.actionRequests()).isEmpty();
+        assertThat(claude.reasoningRequests()).isEmpty();
+        assertThat(commands.commands()).containsExactly("report done");
+        assertThat(events.of(traceworks.core.port.RunEvent.ForEachItemStarted.class)).isEmpty();
+    }
+
+    /** A {@code compress-ai} block that refers to the choice is skipped too: nothing is condensed. */
+    @Test
+    void aCompressAiBlockThatRefersToTheChoice_isSkippedToo() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("compress-ai", "short", Map.of("input", "a long text", "model_choice", "judge")));
+
+        RunOutcome outcome = engine.run(workflow, null, options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(outcome.steps()).singleElement().satisfies(step -> {
+            assertThat(step.getStatus()).isEqualTo(traceworks.core.model.StepStatus.SKIPPED);
+            assertThat(step.getOutput()).isEqualTo("Skipped (no model: the model choice judge picked none)");
+        });
+        assertThat(claude.actionRequests()).isEmpty();
+    }
+
+    /**
+     * A question is a gate: no pick of a model choice switches it off. A question whose AI actor refers to a choice
+     * with an option that names no model refuses the run before any step, whatever the run picks.
+     */
+    @Test
+    void aQuestionWhoseAiActorRefersToAChoiceThatMayNameNoModel_refusesTheRun() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("shell", "before", Map.of("command", "report before")),
+                block("approval", "go", Map.of("question", "Go on?", "actor", "ai", "model_choice", "judge")));
+
+        RunOutcome none = engine.run(workflow, null, options().build());
+        RunOutcome fable = engine.run(workflow, Map.of("judge", "fable"), options().build());
+
+        for (RunOutcome outcome : List.of(none, fable)) {
+            assertThat(outcome.status()).isEqualTo(RunStatus.FAILED);
+            assertThat(outcome.error()).isEqualTo("workflow refused: Block 2 \"go\": model_choice \"judge\" refers to"
+                    + " a choice with an option that names no model, and this question would not be asked when the"
+                    + " run picks it: refer to a choice whose options all name a model, or let a person answer");
+            assertThat(outcome.steps()).isEmpty();
+        }
+        assertThat(commands.commands()).isEmpty();
+        assertThat(claude.actionRequests()).isEmpty();
+    }
+
+    /** A block that reads no model is not skipped by a choice it names: the key has no effect on it, as before. */
+    @Test
+    void aBlockThatMakesNoAiCall_isNotSkippedByAChoiceItNames() {
+        WorkflowDefinition workflow = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("shell", "report", Map.of("command", "report anyway", "model_choice", "judge")));
+
+        RunOutcome outcome = engine.run(workflow, null, options().build());
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(commands.commands()).containsExactly("report anyway");
+    }
+
+    /** No model takes part, so the operator's list of models has nothing to refuse, an empty list included. */
+    @Test
+    void aRunThatPickedNoModel_isNotHeldToTheAllowedModels() {
+        AllowedModels noModel = new AllowedModels(List.of());
+
+        RunOutcome none = engine.run(optionalJudging(Map.of()), null, options().allowedModels(noModel).build());
+        RunOutcome fable = engine.run(optionalJudging(Map.of()), Map.of("judge", "fable"),
+                options().allowedModels(noModel).build());
+
+        assertThat(none.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(fable.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(fable.error()).startsWith("workflow refused: Block 1 \"verdict\": the model claude-fable-5-2 of"
+                + " CLAUDE may not run in this home");
+        assertThat(claude.actionRequests()).isEmpty();
+    }
+
+    /**
+     * A parent declares the choice to test the pick in a {@code run_if}, and its child holds the AI step: with no
+     * model picked the child is not started, and a child that is started anyway skips its step by the same pick.
+     */
+    @Test
+    void aParentTestsThePickInARunIf_andTheChildPicksByTheSameInput() {
+        workflows.add("child", workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("simple", "verdict", Map.of("command", "Judge it", "model_choice", "judge")),
+                block("shell", "report", Map.of("command", "report child {{ judge }} \"$VERDICT\"", "values",
+                        Map.of("VERDICT", "{{ block.verdict.output }}")))));
+        WorkflowDefinition parent = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("sub-workflow", "ask", Map.of("workflow_id", "child",
+                        "run_if", "test {{ judge }} != none")),
+                block("sub-workflow", "anyway", Map.of("workflow_id", "child")));
+        commands.on("test none != none", FakeCommandRunner.exit(1, "")).on("test fable != none", "");
+
+        RunOutcome none = engine.run(parent, null, options().build());
+
+        assertThat(none.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(none.steps().getFirst().getOutput()).isEqualTo("Skipped (run_if: exit 1)");
+        assertThat(claude.actionRequests()).isEmpty();
+        assertThat(commands.commands()).containsExactly("test none != none", "report child none \"$VERDICT\"");
+        assertThat(commands.requests().getLast().values())
+                .containsOnly(Map.entry("VERDICT", "Skipped (no model: the model choice judge picked none)"));
+
+        RunOutcome fable = engine.run(parent, Map.of("judge", "fable"), options().build());
+
+        assertThat(fable.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(models(claude)).as("the child of each of the two blocks").containsExactly("claude-fable-5-2",
+                "claude-fable-5-2");
+    }
+
+    /** A resume goes on with the pick its start recorded, also a pick of no model, whatever the default is now. */
+    @Test
+    void aResumedRun_keepsAPickOfNoModel() {
+        RecordingRunEvents first = new RecordingRunEvents();
+        WorkflowDefinition asked = workflow(Map.of("judge", optionalJudge()), Map.of(),
+                block("shell", "before", Map.of("command", "report before")),
+                block("simple", "verdict", Map.of("command", "Judge it", "model_choice", "judge")));
+        engine.run(asked, null, options().events(first).checkpoints(true).build());
+        traceworks.core.port.RunEvent.Checkpoint afterFirst = first.of(
+                traceworks.core.port.RunEvent.Checkpoint.class).get(1);
+        Map<String, Object> changed = new java.util.LinkedHashMap<>(optionalJudge());
+        changed.put("default", "fable");
+        WorkflowDefinition now = workflow(Map.of("judge", changed), Map.of(), asked.blocks().toArray(
+                traceworks.core.model.BlockDefinition[]::new));
+
+        RunOutcome resumed = engine.resume(now, new ResumePoint(afterFirst.snapshot(), 1, null),
+                options().resumedPicks(Map.of("judge", "none")).build());
+
+        assertThat(resumed.status()).isEqualTo(RunStatus.COMPLETED);
+        assertThat(claude.actionRequests()).isEmpty();
+        assertThat(resumed.steps().getLast().getOutput())
+                .isEqualTo("Skipped (no model: the model choice judge picked none)");
     }
 
     @Test

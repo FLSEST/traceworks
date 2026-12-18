@@ -109,6 +109,100 @@ class ModelChoiceRulesTest {
                         + " remove it"));
     }
 
+    /** A choice with an option that names no model, {@code none}, the default, and one that names a model. */
+    private static Map<String, Object> optionalJudge() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("none", Map.of("no_model", true));
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> choice = new LinkedHashMap<>();
+        choice.put("default", "none");
+        choice.put("options", options);
+        return choice;
+    }
+
+    /** An option that names no model has no provider to judge, and web is judged by the options that name one. */
+    @Test
+    void anOptionThatNamesNoModel_hasNoFinding() {
+        List<AnalyzerFinding> found = findings(workflow(Map.of("judge", optionalJudge()),
+                List.of("ai.model_choice", "ai.web"),
+                simple("verdict", Map.of("command", "Judge", "model_choice", "judge", "web", "search")),
+                BlockDefinition.builder().type("shell").name("report").config(Map.of("command",
+                        "set -euo pipefail\necho \"$VERDICT\"", "values", Map.of("VERDICT",
+                        "{{ block.verdict.output }}"))).build()));
+
+        assertThat(found).isEmpty();
+    }
+
+    /**
+     * A choice that a text of the workflow reads as a variable is used: a parent declares the choice to test the
+     * pick in a {@code run_if}, and its child holds the AI step. A choice nothing refers to and nothing reads is not.
+     */
+    @Test
+    void aChoiceWhoseVariableATextReads_isUsed() {
+        BlockDefinition child = BlockDefinition.builder().type("sub-workflow").name("ask").config(Map.of(
+                "workflow_id", "./ask", "run_if", "test {{ judge }} != none")).build();
+        BlockDefinition childWithoutTest = BlockDefinition.builder().type("sub-workflow").name("ask").config(Map.of(
+                "workflow_id", "./ask")).build();
+        BlockDefinition names = BlockDefinition.builder().type("shell").name("report").config(Map.of("command",
+                "set -euo pipefail\necho judged by {{ judge_model }}")).build();
+
+        assertThat(findings(workflow(Map.of("judge", optionalJudge()), List.of("ai.model_choice"), child)))
+                .extracting(AnalyzerFinding::rule).doesNotContain("unused-model-choice");
+        assertThat(findings(workflow(Map.of("judge", optionalJudge()), List.of("ai.model_choice"), names)))
+                .extracting(AnalyzerFinding::rule).doesNotContain("unused-model-choice");
+        assertThat(findings(workflow(Map.of("judge", optionalJudge()), List.of("ai.model_choice"),
+                childWithoutTest))).filteredOn(f -> f.rule().equals("unused-model-choice"))
+                .extracting(AnalyzerFinding::severity, AnalyzerFinding::detail)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(Severity.WARNING, "model_choices.judge is"
+                        + " declared, but no block refers to it with model_choice: \"judge\" — a pick of it changes"
+                        + " nothing; refer to it, or remove it"));
+    }
+
+    /** check reports what the admission refuses of an option that names no model, and of a nested reference. */
+    @Test
+    void aDeclarationOfNoModelThatCannotBeUsed_andANestedReference_areErrors() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("none", Map.of("no_model", "yes"));
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> broken = new LinkedHashMap<>();
+        broken.put("default", "fable");
+        broken.put("options", options);
+        BlockDefinition route = BlockDefinition.builder().type("switch").name("route").config(Map.of("expression",
+                "x", "cases", List.of(), "default", List.of(Map.of("type", "simple", "name", "inner", "config", Map.of("command", "Ask",
+                        "model_choice", "judge"))))).build();
+
+        assertThat(findings(workflow(Map.of("judge", broken), List.of("ai.model_choice"),
+                simple("verdict", Map.of("command", "Judge", "model_choice", "judge")))))
+                .extracting(AnalyzerFinding::rule, AnalyzerFinding::severity, AnalyzerFinding::detail)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("invalid-model-choice", Severity.ERROR,
+                        "model_choices.judge.options.none.no_model must be true: an option that names no model is"
+                                + " exactly {\"no_model\": true}; Traceworks refuses the workflow"));
+        assertThat(findings(workflow(Map.of("judge", optionalJudge()), List.of("ai.model_choice"), route)))
+                .filteredOn(f -> f.severity() == Severity.ERROR)
+                .extracting(AnalyzerFinding::rule, AnalyzerFinding::blockIndex, AnalyzerFinding::detail)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("invalid-model-choice", 0, "Block 1 › default ›"
+                        + " Block 1 \"inner\": model_choice \"judge\" refers to a choice with an option that names no"
+                        + " model, and only a top-level block can be skipped: move the block to the top level, or"
+                        + " refer to a choice whose options all name a model; Traceworks refuses the workflow"));
+    }
+
+    /** check reports a question whose AI actor refers to a choice that may name no model: it would not be asked. */
+    @Test
+    void aQuestionWithAnAiActorThatRefersToAChoiceThatMayNameNoModel_isAnError() {
+        BlockDefinition go = BlockDefinition.builder().type("approval").name("go").config(Map.of("question",
+                "Go on?", "actor", "ai", "model_choice", "judge")).build();
+
+        assertThat(findings(workflow(Map.of("judge", optionalJudge()), List.of("ai.model_choice"), go)))
+                .filteredOn(f -> f.severity() == Severity.ERROR)
+                .extracting(AnalyzerFinding::rule, AnalyzerFinding::blockIndex, AnalyzerFinding::detail)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("invalid-model-choice", 0, "model_choice"
+                        + " \"judge\" refers to a choice with an option that names no model, and this question would"
+                        + " not be asked when the run picks it: refer to a choice whose options all name a model, or"
+                        + " let a person answer; Traceworks refuses the workflow"));
+        assertThat(findings(workflow(Map.of("judge", judge()), List.of("ai.model_choice"), go)))
+                .filteredOn(f -> f.rule().equals("invalid-model-choice")).isEmpty();
+    }
+
     /** check refuses what the admission refuses: a block that sets a variable of a choice, names that collide. */
     @Test
     void aBlockThatSetsAVariableOfAChoice_andChoicesThatShareAVariable_areErrors() {

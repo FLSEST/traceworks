@@ -221,6 +221,195 @@ class ImagesTest {
         assertThat(withPackage.build(Path.of("/pkg")).lines()).containsExactly("built traceworks/shell:aaaaaaaaaaaa");
     }
 
+    /** A package whose one AI step refers to a choice with an option that names no model, the default. */
+    private static LoadedPackage optional() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("none", Map.of("no_model", true));
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        Map<String, Object> judge = new LinkedHashMap<>();
+        judge.put("default", "none");
+        judge.put("options", options);
+        WorkflowDefinition definition = new WorkflowDefinition("pkg-id", "p", null, List.of(
+                block("simple", Map.of("command", "hi", "model_choice", "judge"))), null, null, null, null, null,
+                null, List.of("ai.model_choice"), "traceworks-workflow", 1, Map.of("judge", judge));
+        return new LoadedPackage(Path.of("/pkg"), definition, new byte[0], "d", null, null, Map.of());
+    }
+
+    /** A package with the choice {@code judge}: {@code fable} through Claude, the default, and {@code astra} through Pi. */
+    private static LoadedPackage twoProviders(String id) {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("fable", Map.of("provider", "CLAUDE", "model", "claude-fable-5-2"));
+        options.put("astra", Map.of("provider", "PI", "model", "openai/gpt-6-astra"));
+        Map<String, Object> judge = new LinkedHashMap<>();
+        judge.put("default", "fable");
+        judge.put("options", options);
+        WorkflowDefinition definition = new WorkflowDefinition(id, "p", null, List.of(
+                block("simple", Map.of("command", "hi", "model_choice", "judge"))), null, null, null, null, null,
+                null, List.of("ai.model_choice"), "traceworks-workflow", 1, Map.of("judge", judge));
+        return new LoadedPackage(Path.of("/pkg"), definition, new byte[0], "d", null, null, Map.of());
+    }
+
+    private static LoadedPackage twoProviders() {
+        return twoProviders("pkg-id");
+    }
+
+    private static final String SHELL = "built traceworks/shell:aaaaaaaaaaaa";
+    private static final String CLAUDE = "built traceworks/claude:bbbbbbbbbbbb";
+    private static final String PI = "built traceworks/pi:bbbbbbbbbbbb";
+    private static final String EGRESS = "built traceworks/egress:bbbbbbbbbbbb";
+
+    /**
+     * Without a pick, {@code images build} builds what a run needs in which every choice takes its default: for a
+     * default that names no model, no image of a provider and no proxy.
+     */
+    @Test
+    void build_ofAPackageWhoseDefaultNamesNoModel_buildsNoImageOfAProvider() {
+        Images withPackage = new Images(runtime, builtIns, loaderOf(location -> optional()));
+
+        assertThat(withPackage.build(Path.of("/pkg")).lines()).containsExactly(SHELL);
+    }
+
+    /** The default's provider only: the image of a provider that only another option names is not built. */
+    @Test
+    void build_withoutAPick_buildsTheImageOfTheDefaultsProviderOnly() {
+        Images withPackage = new Images(runtime, builtIns, loaderOf(location -> twoProviders()));
+
+        assertThat(withPackage.build(Path.of("/pkg")).lines()).containsExactly(SHELL, CLAUDE, EGRESS);
+    }
+
+    /** A pick is given as the input of a run gives it, and the build is for that run. */
+    @Test
+    void build_withAPick_buildsWhatARunWithThatPickNeeds() {
+        Images optional = new Images(runtime, builtIns, loaderOf(location -> optional()));
+        Images two = new Images(runtime, builtIns, loaderOf(location -> twoProviders()));
+
+        assertThat(optional.build(Path.of("/pkg"), Map.of("judge", "fable")).lines())
+                .containsExactly(SHELL, CLAUDE, EGRESS);
+        assertThat(two.build(Path.of("/pkg"), Map.of("judge", "astra")).lines()).containsExactly(SHELL, PI, EGRESS);
+        assertThat(optional.build(Path.of("/pkg"), Map.of("judge", "none")).lines()).containsExactly(SHELL);
+    }
+
+    /** For every option: what any run of the package could need, whichever option it picks. */
+    @Test
+    void buildForEveryOption_buildsTheImagesOfEveryOption() {
+        Images optional = new Images(runtime, builtIns, loaderOf(location -> optional()));
+        Images two = new Images(runtime, builtIns, loaderOf(location -> twoProviders()));
+
+        assertThat(optional.buildForEveryOption(Path.of("/pkg")).lines()).containsExactly(SHELL, CLAUDE, EGRESS);
+        assertThat(two.buildForEveryOption(Path.of("/pkg")).lines()).containsExactly(SHELL, CLAUDE, PI, EGRESS);
+    }
+
+    /** A value that is no option is refused in the words a run refuses it with, and nothing is built. */
+    @Test
+    void build_withAValueThatIsNoOption_isRefused_andBuildsNothing() {
+        Images withPackage = new Images(runtime, builtIns, loaderOf(location -> optional()));
+
+        assertThatThrownBy(() -> withPackage.build(Path.of("/pkg"), Map.of("judge", "opus")))
+                .isInstanceOf(RunRefusedException.class)
+                .hasMessage("The build is refused: the model choice \"judge\" has no option \"opus\": the input judge"
+                        + " picks one of none, fable (the default is none)");
+        assertThat(runtime.built()).isEmpty();
+    }
+
+    /** An input that picks nothing would be a typo nobody sees: it is refused, with the choices there are. */
+    @Test
+    void build_withAnInputThatNamesNoModelChoice_isRefused_andBuildsNothing() {
+        Images optional = new Images(runtime, builtIns, loaderOf(location -> optional()));
+        Images plain = new Images(runtime, builtIns, loaderOf(location -> pkg(null, Map.of(),
+                block("simple", Map.of("command", "hi")))));
+
+        assertThatThrownBy(() -> optional.build(Path.of("/pkg"), Map.of("jugde", "fable")))
+                .isInstanceOf(RunRefusedException.class)
+                .hasMessage("The build is refused: the input jugde names no model choice of the package: its model"
+                        + " choices are judge");
+        assertThatThrownBy(() -> plain.build(Path.of("/pkg"), Map.of("judge", "fable")))
+                .isInstanceOf(RunRefusedException.class)
+                .hasMessage("The build is refused: the input judge names no model choice of the package: it declares"
+                        + " none");
+        assertThat(runtime.built()).isEmpty();
+    }
+
+    /** A child workflow picks by the inputs of the run that starts first, and so does the build. */
+    @Test
+    void build_aChildWorkflow_picksByTheGivenInputs() {
+        LoadedPackage child = twoProviders("wf-child");
+        Images withPackage = new Images(runtime, builtIns, loaderOf(location -> location.normalize().equals(
+                Path.of("/pkg/child")) ? new LoadedPackage(Path.of("/pkg/child"), child.definition(), new byte[0], "d",
+                null, null) : pkg(null, Map.of(), block("sub-workflow", Map.of("workflow_id", "./child")))));
+
+        assertThat(withPackage.build(Path.of("/pkg")).lines()).containsExactly(SHELL, CLAUDE, EGRESS);
+        assertThat(withPackage.build(Path.of("/pkg"), Map.of("judge", "astra")).lines())
+                .containsExactly(SHELL, PI, EGRESS);
+    }
+
+    /**
+     * The start check names the command that builds a provider's image for the run that lacks it: of a package with
+     * a model choice the build of the package with the picks that are not the default, since the build of the
+     * package alone is for the defaults.
+     */
+    @Test
+    void missing_ofAPackageWithAModelChoice_namesTheBuildForThePick() {
+        LoadedPackage none = optional();
+        LoadedPackage two = twoProviders();
+        runtime.present("traceworks/shell:aaaaaaaaaaaa", "sha256:1");
+
+        assertThat(images.missing(none, true, null, WorkflowUses.Picks.of(none.definition(), Map.of("judge", "fable"))))
+                .containsExactly("image traceworks/claude:bbbbbbbbbbbb is missing: run 'traceworks images build /pkg"
+                        + " --input judge=fable'", "image traceworks/egress:bbbbbbbbbbbb is missing: run 'traceworks"
+                        + " images build /pkg --input judge=fable'");
+        assertThat(images.missing(two, true, null, WorkflowUses.Picks.of(two.definition(), Map.of())))
+                .containsExactly("image traceworks/claude:bbbbbbbbbbbb is missing: run 'traceworks images build /pkg'",
+                        "image traceworks/egress:bbbbbbbbbbbb is missing: run 'traceworks images build /pkg'");
+        assertThat(images.missing(two, true, null, WorkflowUses.Picks.of(two.definition(), Map.of("judge", "astra"))))
+                .first().isEqualTo("image traceworks/pi:bbbbbbbbbbbb is missing: run 'traceworks images build /pkg"
+                        + " --input judge=astra'");
+        assertThat(images.missing(two, true, null)).as("whichever option a run picks")
+                .first().isEqualTo("image traceworks/claude:bbbbbbbbbbbb is missing: run 'traceworks images build /pkg"
+                        + " --every-option'");
+    }
+
+    /** A package without a model choice is told what it was told before: the build of the built-in images. */
+    @Test
+    void missing_ofAPackageWithoutAModelChoice_namesTheBuildOfTheBuiltInImages_asBefore() {
+        LoadedPackage plain = pkg(null, Map.of(), block("simple", Map.of("command", "hi", "provider", "PI")));
+        runtime.present("traceworks/shell:aaaaaaaaaaaa", "sha256:1");
+
+        assertThat(images.missing(plain, true, null, WorkflowUses.Picks.of(plain.definition(), Map.of())))
+                .containsExactly("image traceworks/pi:bbbbbbbbbbbb is missing: run 'traceworks images build'",
+                        "image traceworks/egress:bbbbbbbbbbbb is missing: run 'traceworks images build'");
+    }
+
+    /**
+     * The built-in images a run uses, for its record: {@code shell}, the image of each provider its picks leave an
+     * AI step, and the proxy with any.
+     */
+    @Test
+    void builtInsOfARun_areTheShellImage_theProvidersOfItsPicks_andTheProxyWithAny() {
+        LoadedPackage none = optional();
+        LoadedPackage two = twoProviders();
+
+        assertThat(Images.builtInsOf(none.definition(), null, WorkflowUses.Picks.of(none.definition(), Map.of())))
+                .containsExactly("shell");
+        assertThat(Images.builtInsOf(none.definition(), null,
+                WorkflowUses.Picks.of(none.definition(), Map.of("judge", "fable"))))
+                .containsExactly("shell", "claude", "egress");
+        assertThat(Images.builtInsOf(two.definition(), null, WorkflowUses.Picks.EVERY))
+                .containsExactly("shell", "claude", "pi", "egress");
+    }
+
+    /** The start check of a run that picked no model asks for no image of a provider, and not for the proxy. */
+    @Test
+    void missing_ofARunThatPickedNoModel_namesNoImageOfAProvider() {
+        LoadedPackage p = optional();
+        runtime.present("traceworks/shell:aaaaaaaaaaaa", "sha256:1");
+
+        assertThat(images.missing(p, true, null, WorkflowUses.Picks.of(p.definition(), Map.of()))).isEmpty();
+        assertThat(images.missing(p, true, null, WorkflowUses.Picks.of(p.definition(), Map.of("judge", "fable"))))
+                .hasSize(2).anyMatch(l -> l.contains("traceworks/claude:bbbbbbbbbbbb"))
+                .anyMatch(l -> l.contains("traceworks/egress:bbbbbbbbbbbb"));
+        assertThat(images.missing(p, true, null)).as("whichever option a run picks").hasSize(2);
+    }
+
     /** A directory under images/ with a Dockerfile but a name that is no package image name is named, as a failure. */
     @Test
     void build_namesAnImageDirectoryWhoseNameIsNotValid() {

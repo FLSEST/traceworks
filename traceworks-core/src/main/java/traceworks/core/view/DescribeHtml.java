@@ -79,11 +79,15 @@ public final class DescribeHtml {
                     out.append("</td><td>").append(Html.line(option.name()))
                             .append(option.name().equals(choice.defaultOption()) ? " <small>(the default)</small>"
                                     : "")
-                            .append("</td><td>").append(Html.line(option.provider())).append("</td><td><code>")
-                            .append(Html.line(option.model())).append("</code></td><td>")
-                            .append(first ? Html.line(choice.usedBy().isEmpty() ? "no block"
-                                    : String.join(", ", choice.usedBy())) : "")
-                            .append("</td></tr>\n");
+                            .append("</td>");
+                    if (option.noModel()) {
+                        out.append("<td colspan=\"2\">").append(WorkflowDescription.ModelChoice.Option.NO_MODEL)
+                                .append("</td><td>");
+                    } else {
+                        out.append("<td>").append(Html.line(option.provider())).append("</td><td><code>")
+                                .append(Html.line(option.model())).append("</code></td><td>");
+                    }
+                    out.append(first ? usedBy(choice) : "").append("</td></tr>\n");
                     first = false;
                 }
             }
@@ -104,6 +108,18 @@ public final class DescribeHtml {
     }
 
     /** One table per block list; the blocks a block holds or starts follow its row, set in. */
+    /**
+     * The cell of the blocks that use a choice: the blocks that refer to it, then on a line of its own the blocks
+     * that read it as a variable, and {@code no block} only for a choice that has neither.
+     */
+    private static String usedBy(WorkflowDescription.ModelChoice choice) {
+        if (choice.readBy().isEmpty()) {
+            return Html.line(choice.usedBy().isEmpty() ? "no block" : String.join(", ", choice.usedBy()));
+        }
+        return (choice.usedBy().isEmpty() ? "" : Html.line(String.join(", ", choice.usedBy())) + "<br>")
+                + Html.line(WorkflowDescription.ModelChoice.READ_BY + " " + String.join(", ", choice.readBy()));
+    }
+
     private static void blocks(StringBuilder out, List<Block> blocks) {
         out.append("<table><tr><th>#</th><th>block</th><th>type</th><th>what</th><th>may touch</th></tr>\n");
         for (Block block : blocks) {

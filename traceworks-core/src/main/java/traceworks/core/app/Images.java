@@ -2,6 +2,8 @@ package traceworks.core.app;
 
 import traceworks.core.container.ImageCatalog;
 import traceworks.core.engine.ChildWorkflows;
+import traceworks.core.engine.ModelChoices;
+import traceworks.core.model.ModelPick;
 import traceworks.core.model.WorkflowDefinition;
 import traceworks.core.port.AiNetwork;
 import traceworks.core.port.BuiltInImageSource;
@@ -33,6 +35,9 @@ public final class Images {
     private static final List<String> AI_IMAGES = List.of("claude", "pi");
 
     private static final String BUILD_COMMAND = "traceworks images build";
+
+    /** The option of {@code images build} that builds for every option of every model choice. */
+    public static final String EVERY_OPTION = "every-option";
 
     private final ContainerRuntime runtime;
     private final BuiltInImageSource builtIns;
@@ -136,29 +141,96 @@ public final class Images {
 
     /**
      * Builds the images steps run in, each once, and goes on after one that fails. Without a package: the
-     * built-in images, {@code shell} first. With one: the built-in images the package uses ({@code shell}, which every
-     * container run needs, the image of each AI provider that its steps and those of its literal child workflows
-     * use, and {@code egress}, the proxy of an AI step, when they use any), then the package's images, then it pulls the registry images that the package and its literal children
-     * name as literals.
+     * built-in images, {@code shell} first. With one: what a run of the package needs in which every model choice
+     * takes its default ({@link #build(Path, Map)} without an input).
      *
      * @param packageOrNull a package directory or its {@code workflow.json}; {@code null} for the built-in images
      * @throws RunRefusedException if the package cannot be loaded, or its id cannot name its images
      */
     public Built build(Path packageOrNull) {
-        List<String> lines = new ArrayList<>();
-        List<String> failures = new ArrayList<>();
+        return build(packageOrNull, Map.of());
+    }
+
+    /**
+     * {@link #build(Path)} for the run of the package that starts with {@code inputs}: the built-in images that run
+     * uses ({@link #builtInsOf}: {@code shell}, which every container run needs, the image of each AI provider that
+     * its steps and those of its literal child workflows use, and {@code egress}, the proxy of an AI step, when they
+     * use any), then the package's images, then it pulls the registry images that the package and its literal
+     * children name as literals. A step that refers to a model choice uses the provider of the option the run picks:
+     * the input of the choice's name, as for a run, and without it the default; a pick that names no model uses
+     * none.
+     *
+     * @param inputs the picks, each the name of a model choice of the package or of a workflow it reaches and the
+     *               name of one of its options; empty for the defaults
+     * @throws RunRefusedException if an input names no model choice or no option of its choice, before anything is
+     *                             built; if the package cannot be loaded, or its id cannot name its images
+     * @throws IllegalArgumentException for an input without a package
+     */
+    public Built build(Path packageOrNull, Map<String, String> inputs) {
         if (packageOrNull == null) {
+            if (!inputs.isEmpty()) {
+                throw new IllegalArgumentException("an input picks an option of a package's model choice");
+            }
+            List<String> lines = new ArrayList<>();
+            List<String> failures = new ArrayList<>();
             builtIns.all().forEach(image -> buildBuiltIn(image, lines, failures));
             return new Built(lines, failures);
         }
         LoadedPackage pkg = load(packageOrNull);
+        WorkflowResolver children = new PackageWorkflowResolver(pkg, packagePath, packages);
+        WorkflowUses.Picks picks = WorkflowUses.Picks.of(pkg.definition(), inputs);
+        refuseAPickThatIsNone(pkg.definition(), children, inputs, picks);
+        return build(pkg, children, picks);
+    }
+
+    /**
+     * {@link #build(Path, Map)} for every run the package allows: the image of the provider of each option of each
+     * model choice, whichever a run picks.
+     *
+     * @throws RunRefusedException if the package cannot be loaded, or its id cannot name its images
+     */
+    public Built buildForEveryOption(Path pkgLocation) {
+        LoadedPackage pkg = load(pkgLocation);
+        return build(pkg, new PackageWorkflowResolver(pkg, packagePath, packages), WorkflowUses.Picks.EVERY);
+    }
+
+    /**
+     * Refuses the inputs of a build that pick nothing a run could pick: a name that is no model choice of the
+     * package or of a workflow it reaches, which would be a typo nobody sees, and a value that is no option of its
+     * choice, in the words the start check of a run refuses it with.
+     */
+    private static void refuseAPickThatIsNone(WorkflowDefinition definition, WorkflowResolver children,
+                                              Map<String, String> inputs, WorkflowUses.Picks picks) {
+        List<WorkflowDefinition> reachable = ChildWorkflows.reachable(definition, children);
+        Set<String> choices = new LinkedHashSet<>();
+        reachable.forEach(reached -> ModelChoices.declared(reached).forEach(choice -> choices.add(choice.name())));
+        Preflight preflight = new Preflight();
+        for (String name : inputs.keySet()) {
+            if (!choices.contains(name)) {
+                preflight.refuse(Message.of("the input ", Message.typed(name), " names no model choice of the"
+                        + " package: ", choices.isEmpty() ? "it declares none"
+                        : Message.of("its model choices are ", Message.quoted(String.join(", ", choices)))));
+            }
+        }
+        preflight.check("The build is refused");
+        boolean first = true;
+        for (WorkflowDefinition reached : reachable) {
+            String where = first ? "" : "the child workflow " + reached.id() + ": ";
+            first = false;
+            ModelChoices.resolve(reached, picks.startedWith()).problems()
+                    .forEach(problem -> preflight.refuse(where + problem));
+        }
+        preflight.check("The build is refused");
+    }
+
+    private Built build(LoadedPackage pkg, WorkflowResolver children, WorkflowUses.Picks picks) {
+        List<String> lines = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
         Map<PackageImage, String> packageTags = new LinkedHashMap<>();
         pkg.images().values().forEach(image -> packageTags.put(image, packageTag(pkg.definition().id(), image)));
-        WorkflowResolver children = new PackageWorkflowResolver(pkg, packagePath, packages);
-        Set<String> used = WorkflowUses.providers(pkg.definition(), children);
+        Set<String> used = builtInsOf(pkg.definition(), children, picks);
         for (PackageImage image : builtIns.all()) {
-            if (image.name().equals(ImageCatalog.SHELL) || used.contains(image.name())
-                    || image.name().equals(ImageCatalog.EGRESS) && !used.isEmpty()) {
+            if (used.contains(image.name())) {
                 buildBuiltIn(image, lines, failures);
             }
         }
@@ -174,6 +246,26 @@ public final class Images {
             }
         }
         return new Built(lines, failures);
+    }
+
+    /**
+     * The names of the built-in images the runs {@code picks} means use: {@code shell}, the name of each AI provider
+     * that an AI step of the definition or of a workflow it reaches by a literal {@code workflow_id} uses, in the
+     * order they are found, and with any {@code egress}. What {@code images build} builds of the built-in images
+     * for those runs, and what the record of a run that picked no model lists of them.
+     *
+     * @param children finds the child workflows; {@code null} looks into none
+     */
+    static Set<String> builtInsOf(WorkflowDefinition definition, WorkflowResolver children,
+                                  WorkflowUses.Picks picks) {
+        Set<String> names = new LinkedHashSet<>();
+        names.add(ImageCatalog.SHELL);
+        Set<String> providers = WorkflowUses.providers(definition, children, picks);
+        names.addAll(providers);
+        if (!providers.isEmpty()) {
+            names.add(ImageCatalog.EGRESS);
+        }
+        return names;
     }
 
     private void buildBuiltIn(PackageImage image, List<String> lines, List<String> failures) {
@@ -208,7 +300,9 @@ public final class Images {
      * provides it: every literal {@code container_image} of the definition and of the workflows it reaches by a literal
      * {@code workflow_id} ({@link ChildWorkflows}), nested blocks included (one with a placeholder is checked when it
      * runs), the {@code shell} image in a container run, the image of every AI provider they use, and with any the
-     * image of the egress proxy, unless the operator opened the AI network ({@code ai_network}). A
+     * image of the egress proxy, unless the operator opened the AI network ({@code ai_network}). The command of a
+     * provider's image and of the proxy is the build of the built-in images; of a package with a model choice it is
+     * the build of the package for the runs that are meant ({@link #providersCommand}). A
      * {@code ./images/<name>} in a child of another package is a line too: the run resolves it against its own
      * package, so it can never be the child's image.
      *
@@ -248,13 +342,14 @@ public final class Images {
             check(catalog.builtInTags().get(ImageCatalog.SHELL), true, Message.of(BUILD_COMMAND), seen, lines);
         }
         Set<String> providers = WorkflowUses.providers(pkg.definition(), children, picks);
+        Message providersCommand = providersCommand(pkg, children, picks);
         for (String name : AI_IMAGES) {
             if (!providers.contains(name)) {
                 continue;
             }
             String operatorImage = aiImages.get(name);
             if (operatorImage == null) {
-                check(catalog.builtInTags().get(name), true, Message.of(BUILD_COMMAND), seen, lines);
+                check(catalog.builtInTags().get(name), true, providersCommand, seen, lines);
             } else if (seen.add(operatorImage) && !present(operatorImage, lines)) {
                 lines.add(Message.of("image ", Message.quoted(operatorImage), " is missing: it is the image of "
                         + name + " in ai_images of traceworks.json, which Traceworks never builds or pulls; build or"
@@ -262,7 +357,7 @@ public final class Images {
             }
         }
         if (!aiNetwork.open() && AI_IMAGES.stream().anyMatch(providers::contains)) {
-            check(catalog.builtInTags().get(ImageCatalog.EGRESS), true, Message.of(BUILD_COMMAND), seen, lines);
+            check(catalog.builtInTags().get(ImageCatalog.EGRESS), true, providersCommand, seen, lines);
         }
         for (ChildWorkflows.Reached reached : ChildWorkflows.reached(pkg.definition(), children)) {
             if (!reached.otherPackage()) {
@@ -301,6 +396,35 @@ public final class Images {
             }
         }
         return lines;
+    }
+
+    /**
+     * The command that builds the image of an AI provider, and the proxy, for the runs {@code picks} means. Of a
+     * package without a model choice, and whose literal children have none, the build of the built-in images, as
+     * ever. Of one with a choice the build of the package, which builds for the defaults, with each pick of the run
+     * that is not the default as the input that makes it ({@code --input judge=fable}), or for every option where
+     * every run is meant.
+     */
+    private static Message providersCommand(LoadedPackage pkg, WorkflowResolver children, WorkflowUses.Picks picks) {
+        List<WorkflowDefinition> reachable = ChildWorkflows.reachable(pkg.definition(), children);
+        if (reachable.stream().allMatch(reached -> ModelChoices.declared(reached).isEmpty())) {
+            return Message.of(BUILD_COMMAND);
+        }
+        List<Object> parts = new ArrayList<>(List.of(BUILD_COMMAND + " ", Message.quoted(pkg.directory())));
+        if (picks.startedWith() == null) {
+            parts.add(" --" + EVERY_OPTION);
+            return Message.of(parts.toArray());
+        }
+        Set<String> named = new LinkedHashSet<>();
+        for (WorkflowDefinition reached : reachable) {
+            for (ModelPick pick : ModelChoices.resolve(reached, picks.startedWith()).picks()) {
+                if (!pick.theDefault() && named.add(pick.choice())) {
+                    parts.add(" --input ");
+                    parts.add(Message.quoted(pick.choice() + "=" + pick.option()));
+                }
+            }
+        }
+        return Message.of(parts.toArray());
     }
 
     /** @param builtIn whether the reference is a tag Traceworks made itself, and not what a workflow names */

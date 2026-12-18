@@ -15,9 +15,9 @@ import java.util.Map;
 /**
  * How Pi learns of a model server of the operator's ({@link LocalModels}): Traceworks writes Pi's own provider
  * configuration, a {@code models.json} in Pi's agent directory, from the operator's setting and from nothing else.
- * Pi's documentation (1.5.2: {@code models.md}, "Configure a compatible endpoint"; {@code models-configuration.md};
- * {@code configuration.md}, "Agent directory"; {@code environment-variables.md}) says what the file holds and where
- * Pi reads it:
+ * Pi's documentation (1.5.2 and 1.8.0: {@code models.md}, "Configure a compatible endpoint";
+ * {@code models-configuration.md}; {@code configuration.md}, "Agent directory"; {@code environment-variables.md}) says
+ * what the file holds and where Pi reads it:
  *
  * <pre>
  * {"providers": {"traceworks-local": {

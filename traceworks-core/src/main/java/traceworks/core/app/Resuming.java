@@ -257,8 +257,12 @@ final class Resuming {
                         Map<String, Object> choice = new LinkedHashMap<>();
                         choice.put("option", pick.option());
                         choice.put("default", pick.theDefault());
-                        choice.put("provider", pick.provider());
-                        choice.put("model", pick.model());
+                        if (pick.noModel()) {
+                            choice.put("no_model", true);   // as in run.started: neither provider nor model
+                        } else {
+                            choice.put("provider", pick.provider());
+                            choice.put("model", pick.model());
+                        }
                         picks.put(pick.choice(), choice);
                     });
                     resumed.put("model_choices", picks);

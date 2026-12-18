@@ -5,6 +5,7 @@ import traceworks.core.context.OutputBudget;
 import traceworks.core.context.UntrustedInput;
 import traceworks.core.gate.GateStatusOutputParser;
 import traceworks.core.model.BlockDefinition;
+import traceworks.core.model.SkippedWithoutModel;
 import traceworks.core.model.StepResult;
 import traceworks.core.model.StepStatus;
 import traceworks.core.port.Clock;
@@ -20,13 +21,15 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Runs a single top-level block of a workflow: the running step reported at once, the actual execution including
  * output validation and retries, and copying the result into the step, the execution context and the run's events.
  * A step whose work the run's cancel ended is {@code CANCELLED}, not {@code FAILED} ({@link CancelledSteps}).
  *
- * <p>The order inside {@link #runStep} is behaviour: {@code run_if} ({@link RunIfGate}), execute, validation retry
+ * <p>The order inside {@link #runStep} is behaviour: the skip of a block whose model choice picked no model
+ * ({@link #skipWithoutModel}), {@code run_if} ({@link RunIfGate}), execute, validation retry
  * loop, final check (all with the run's process tracker bound) → the output budget → step fields → context variables
  * → events. The decision whether a failed step stops the run stays in {@link WorkflowEngine}, because it controls the
  * block loop.
@@ -117,7 +120,7 @@ final class BlockStepRunner {
         context.onApprovalWait(waiting -> markWaiting(context, step, waiting));
         try {
             result = ProcessTracking.bind(context.processTracker(),
-                    () -> runIfGate.skipIfUnmet(block, context)
+                    () -> skipWithoutModel(block, context).or(() -> runIfGate.skipIfUnmet(block, context))
                             .orElseGet(() -> executeValidated(step, block, executor, context)));
         } catch (RuntimeException | Error e) {
             failStep(step, block, context, e);
@@ -179,6 +182,29 @@ final class BlockStepRunner {
         context.getSourceSteps().record(block.getName(), step);
 
         reportFinished(step, block, context.getEvents());
+    }
+
+    /**
+     * The result of a block that does not run because the run picked an option of its model choice that names no
+     * model ({@link ModelChoices.NoModel}): {@link StepStatus#SKIPPED} with a fixed text
+     * ({@link SkippedWithoutModel}), which the next block reads as any output. Empty for every other block. It comes
+     * before {@code run_if} and before the executor, so nothing of the block runs: no test, no AI call, no write.
+     * The start check asked for nothing of a provider for this block, so it must not start. A question is never
+     * among these blocks: the admission refuses one whose AI actor refers to such a choice.
+     */
+    private Optional<StepResult> skipWithoutModel(BlockDefinition block, ExecutionContext context) {
+        ModelChoices.NoModel without = ModelChoices.noModel(block.getConfig());
+        if (without == null) {
+            return Optional.empty();
+        }
+        StepResult instead = new StepResult();
+        instead.setStepIndex(context.nextStepIndex());
+        instead.setStartedAt(clock.now());
+        instead.setOutput(SkippedWithoutModel.output(without.choice(), without.option()));
+        instead.setStatus(StepStatus.SKIPPED);
+        instead.setCompletedAt(clock.now());
+        instead.setDurationMs(instead.getCompletedAt().toEpochMilli() - instead.getStartedAt().toEpochMilli());
+        return Optional.of(instead);
     }
 
     /**

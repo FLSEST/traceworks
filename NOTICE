@@ -28,8 +28,8 @@ Third-party software
 
 This distribution includes Jackson:
 
-  jackson-databind     2.23.0
-  jackson-core         2.23.0
+  jackson-databind     2.23.1
+  jackson-core         2.23.1
   jackson-annotations  2.23
 
 Copyright FasterXML, LLC. Licensed under the Apache License 2.0. The text of
@@ -46,7 +46,7 @@ Schubfach-LICENSE) are in the jar under META-INF/.
 The NOTICE files of the three libraries follow, as they are in their jars.
 
 ------------------------------------------------------------------------------
-NOTICE of jackson-databind 2.23.0 and of jackson-annotations 2.23 (the same
+NOTICE of jackson-databind 2.23.1 and of jackson-annotations 2.23 (the same
 text in both)
 ------------------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ in some artifacts (usually source distributions); but is always available
 from the source code management (SCM) system project uses.
 
 ------------------------------------------------------------------------------
-NOTICE of jackson-core 2.23.0
+NOTICE of jackson-core 2.23.1
 ------------------------------------------------------------------------------
 
 # Jackson JSON processor

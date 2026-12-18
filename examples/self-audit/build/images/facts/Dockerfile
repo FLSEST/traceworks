@@ -5,7 +5,7 @@
 # Only /usr/share/maven is taken from this stage. Its tag names Maven's version alone, so that Dependabot reads a
 # newer Maven as what it is; the JDK that this stage holds is never used.
 FROM docker.io/library/maven:3.10.0@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS maven
-FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:8e5324772ff5a5a95ca4c1f056a89e70894af9abc97c88dc5b23bf8cfb3aa070
+FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:69b43c2f6996091a280b7b729559fbd74f37f5542492783d793c21777482523a
 LABEL org.opencontainers.image.description="the build facts tool compiled from src/ on Maven 3.10.0 and JDK 21: measures the build, dependencies and registries"
 
 COPY --from=maven /usr/share/maven /usr/share/maven

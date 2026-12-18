@@ -51,7 +51,8 @@ traceworks findings security-changes list
 ```
 
 The judge is picked as in the long audit: `--input judge=fable` (the default), `opus` or `astra`
-([../security/README.md](../security/README.md), "The model that judges").
+([../security/README.md](../security/README.md), "The model that judges"). `images build` builds for the default;
+give it `--input judge=astra` too before a run judged by Astra, which needs the `pi` image.
 
 ## The base
 

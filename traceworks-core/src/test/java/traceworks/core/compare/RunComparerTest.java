@@ -308,6 +308,26 @@ class RunComparerTest {
                 .containsExactly("the inputs differ");
     }
 
+    /** A pick of an option that names no model against a pick of a model is a difference like any other pick. */
+    @Test
+    void aPickOfNoModel_againstAPickOfAModel_differs() {
+        Run a = new Run("run-a").shell("greet", "Hello");
+        Run b = new Run("run-b").shell("greet", "Hello");
+        a.modelChoices = List.of(new traceworks.core.model.ModelPick("judge", "none", null, null, true));
+        b.modelChoices = List.of(new traceworks.core.model.ModelPick("judge", "fable", "CLAUDE",
+                "claude-fable-5-2", false));
+
+        RunComparison comparison = compare(a, b);
+
+        assertThat(comparison.reproduced()).isFalse();
+        assertThat(comparison.differences()).containsExactly("the model choice judge differs: none (the default): no"
+                + " model in run A, fable (picked): CLAUDE claude-fable-5-2 in run B");
+        assertThat(field(comparison, "model choice judge")).isEqualTo(new Field("model choice judge",
+                "none (the default): no model", "fable (picked): CLAUDE claude-fable-5-2"));
+        b.modelChoices = a.modelChoices;
+        assertThat(compare(a, b).differences()).as("two runs that both picked no model").isEmpty();
+    }
+
     @Test
     void aDifferentPackageDigest_failsTheCheck_andTheHeaderNamesBothValues() {
         Run a = new Run("run-a").shell("greet", "Hello");

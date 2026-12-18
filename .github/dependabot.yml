@@ -6,9 +6,10 @@
 # examples/mutation-testing/scripts/pit.sh): the build audit in examples/self-audit/build looks those up.
 #
 # The groups decide what is merged without a reader (.github/workflows/dependabot-auto-merge.yml): a pull request of
-# the groups build-plugins, actions and images holds patch and minor updates only and is merged once the required
-# checks pass. Everything else stays a pull request for a person: Jackson, the one library in the jar; the test
-# libraries; and every major update, which no group takes and which comes alone.
+# the groups build-plugins and actions holds patch and minor updates only and is merged once the required checks
+# pass. Everything else stays a pull request for a person: Jackson, the one library in the jar; the test
+# libraries; the base images of the group images, whose newer builds carry no version; and every major update,
+# which no group takes and which comes alone.
 version: 2
 updates:
   - package-ecosystem: maven
@@ -22,6 +23,12 @@ updates:
       test-libraries:
         patterns: ["org.junit*", "org.assertj:*", "org.mockito:*", "net.bytebuddy:*"]
         update-types: [minor, patch]
+    # Surefire needs Maven 3.9 from its version 3.7.0 on, and the build is to work with Maven 3.8.7, the Maven of
+    # current distributions (the leg of Java 21 in .github/workflows/ci.yml builds with it). Remove this when the
+    # oldest Maven that is supported is raised.
+    ignore:
+      - dependency-name: "org.apache.maven.plugins:maven-surefire-plugin"
+        versions: [">=3.7.0"]
 
   - package-ecosystem: github-actions
     directory: /

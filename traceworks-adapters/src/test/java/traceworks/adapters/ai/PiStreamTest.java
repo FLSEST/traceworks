@@ -25,7 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ({@code AgentEvent} of {@code pi-agent-core}, {@code AssistantMessage} and {@code Usage} of {@code pi-ai}). The
  * fixtures {@code tools.jsonl}, {@code api-error.jsonl} and {@code no-credential.jsonl} are what the CLI of the image
  * (1.5.2) printed, offline, against a fake Anthropic API on its loopback, with the arguments of {@link PiCli}; the
- * other streams follow their shape.
+ * other streams follow their shape. Pi 1.8.0 prints the events read here ({@code tool_execution_start},
+ * {@code tool_execution_end}, {@code message_end}, {@code agent_start}, {@code agent_end}) in the same shape.
  */
 class PiStreamTest {
 
@@ -43,8 +44,8 @@ class PiStreamTest {
 
     /**
      * What the views rely on when they add the cached input to the input (docs/events.md, "ai.response"): Pi counts
-     * {@code input}, {@code cacheRead} and {@code cacheWrite} apart. In what Pi 1.5.2 printed against the fake
-     * Anthropic API, each reply's {@code totalTokens} is the sum of the four figures, so {@code input} holds no
+     * {@code input}, {@code cacheRead} and {@code cacheWrite} apart. In what Pi 1.5.2 and 1.8.0 printed against the
+     * fake Anthropic API, each reply's {@code totalTokens} is the sum of the four figures, so {@code input} holds no
      * cached token.
      */
     @Test

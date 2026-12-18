@@ -476,7 +476,8 @@ content, and no blob is written through one.
   - *A child workflow the start check did not see.* A child named through a placeholder is judged at its step,
     not at the start. Its call to a declared server without a `secret` runs; what still holds there is the
     server's closed list of models, `allowed_models`, and the server as the container's only host.
-  - *Not verified* (Pi 1.5.2 was read, not run, to build this; no model was called): whether Pi sends the key as
+  - *Not verified* (Pi 1.5.2 was read, not run, to build this, and Pi 1.8.0 documents the same; no model was
+    called): whether Pi sends the key as
     `Authorization: Bearer` with `authHeader: true`, as its reference says, which Traceworks writes for a server
     with a `secret`; whether Pi asks the server for anything besides the
     chat completion (a list of models, for example); whether Pi sends a plain HTTP request through its proxy as a
@@ -669,7 +670,7 @@ content, and no blob is written through one.
   terms of your subscription allow that use is yours to check, and the responsibility for it lies with you. Use an
   API key if you do not want it.
 - **Pi and a writable workspace.** With `workspace_writable: true`, Pi still applies nothing of the workspace's
-  `.pi/` (`--no-approve`, measured with Pi 1.5.2 under a home that trusts every project), but it renames a
+  `.pi/` (`--no-approve`, measured with Pi 1.8.0 under a home that trusts every project), but it renames a
   `.pi/commands/` folder there to `.pi/prompts/` when it starts. A step before it can have written that folder.
 - **Codex is not supported.** Traceworks refuses a workflow that names it as a provider
   (`unsupported-provider`), and a run that reaches such a workflow by a literal `workflow_id` before it starts. Codex

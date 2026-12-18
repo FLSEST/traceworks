@@ -492,7 +492,10 @@ verified
       workflow can also open the choice: it declares <code>model_choices</code>, a name with a default and a list of
       options, each a provider and model pair, and a block refers to it with <code>model_choice</code>. Whoever
       starts the run picks one option with the input of that name; without it the default holds, and a value that is
-      not in the list refuses the run before it starts. The operator can narrow which models run in a home
+      not in the list refuses the run before it starts. An option may also name no model
+      (<code>{"no_model": true}</code>): a run that picks it skips the blocks that refer to the choice and starts
+      without a credential and without the provider's image, so a workflow can offer its AI steps as an option and
+      still run without any AI. The operator can narrow which models run in a home
       (<code>allowed_models</code> in <code>traceworks.json</code>), and can never widen a package's list. What a
       model may do is set per block as well: <code>tools</code> is <code>none</code> (the default),
       <code>read</code>, <code>write</code> or <code>shell</code>. The record names the option that was picked, the

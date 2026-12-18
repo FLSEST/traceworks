@@ -52,7 +52,8 @@ class FindingDetailsTest {
 
         FindingDetails.Detail detail = FindingDetails.of(fixture.services(), lastSeenIn(runId));
 
-        assertThat(detail.missing()).isEqualTo("run " + runId + " recorded no " + FindingDetails.FILE);
+        assertThat(detail.missing()).isEqualTo("run " + runId + " left no " + FindingDetails.FILE
+                + " (not every audit writes one)");
         assertThat(detail.entries()).isEmpty();
     }
 }

@@ -169,7 +169,8 @@ public final class RunCommand implements Command {
         return traceworks.adapters.pkg.GitSourceCheckout.localRepository(source).orElse(null);
     }
 
-    private static Map<String, String> inputs(Parsed args) {
+    /** The {@code --input NAME=VALUE} options, in the order given; a later one of a name replaces an earlier. */
+    static Map<String, String> inputs(Parsed args) {
         Map<String, String> inputs = new LinkedHashMap<>();
         for (String input : args.options("input")) {
             int eq = input.indexOf('=');

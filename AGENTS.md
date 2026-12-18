@@ -50,7 +50,7 @@ boundaries enforce the direction. `docs/architecture.md` has the packages, the l
 
 ## Building and testing
 
-You need Java 21 or newer, Maven, git and `jq` (two tests of the example packages run a script with `jq` on the machine). The
+You need Java 21 or newer, Maven 3.8.7 or newer, git and `jq` (two tests of the example packages run a script with `jq` on the machine). The
 container profiles also need `docker` or `podman`. From the root of the
 repository:
 
@@ -67,7 +67,11 @@ repository:
   made the runtime create and what it left behind.
 - One class of the suite, after a full build: `mvn -Pit verify -pl integration-tests -Dtest=SecretsIT`.
 - CI (`.github/workflows/ci.yml`) runs `mvn verify` and then `mvn -Pit verify`, with Docker and with Podman, on
-  every pull request and on every push to `main`.
+  every pull request and on every push to `main`. Its Java 21 leg builds with Maven 3.8.7, the oldest Maven that is
+  supported: a build plugin that needs a newer one fails there.
+- A release is a tag `v<MAJOR.MINOR.PATCH>` on a commit whose root `pom.xml` has that version:
+  `.github/workflows/release.yml` builds the jar from it and attaches it, with its checksum, to a GitHub release
+  (`docs/architecture.md`, "Releases").
 
 ## Rules for a change
 
@@ -110,7 +114,7 @@ repository:
 | `docs/events.md` | the run record: the run folder, the hash chain, every event type, the manifest, the ledger |
 | `docs/registers.md` | registers: audit workflows, findings across runs, items, decisions, hooks |
 | `docs/security.md` | what the defaults protect and what they do not |
-| `docs/architecture.md` | modules, ports and adapters, layers, the life of a run, dependencies, building and testing |
+| `docs/architecture.md` | modules, ports and adapters, layers, the life of a run, dependencies, building and testing, releases |
 | `docs/features.html`, `docs/audit-loop.html` | the key features and the audit loop, to open in a browser |
 | `integration-tests/README.md` | the black-box suite and what a run of it costs the host |
 

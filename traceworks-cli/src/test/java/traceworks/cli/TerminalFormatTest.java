@@ -294,6 +294,149 @@ class TerminalFormatTest {
                 .doesNotContain("\u001b").endsWith("output: ?[31mred?[0m");
     }
 
+    /**
+     * A block that {@code run_if} skipped has the output {@code Skipped (run_if: exit 1)} in its record. Shown as an
+     * output it reads as a failure, so the line says what happened in Traceworks' own words; the record is as it was.
+     */
+    @Test
+    void theOutputOfABlockSkippedByRunIf_isSaidAsASkip_notAsAnExitCode() {
+        String output = blob("skip", "Skipped (run_if: exit 1)");
+        line(event("step.command.finished", "\"step\":1,\"exit_code\":1,\"duration_ms\":4,\"timed_out\":false,"
+                + "\"truncated\":[]"));
+
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"release\",\"output\":" + output)))
+                .isEqualTo("12:34:56 step 1  skipped: run_if did not hold (its test ended with exit code 1)");
+    }
+
+    /**
+     * Only the text of a skip after the test that ended with that code is one. A step that prints the same words and
+     * ends with 0, a step that ran no command, and a text that only begins like it are outputs, shown as outputs.
+     */
+    @Test
+    void anOutputThatOnlyReadsLikeASkip_staysAnOutput() {
+        String output = blob("skip", "Skipped (run_if: exit 1)");
+        String longer = blob("more", "Skipped (run_if: exit 1) and more");
+
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + output)))
+                .as("no command ran").isEqualTo("12:34:56 step 1  output: Skipped (run_if: exit 1)");
+        line(event("step.command.finished", "\"step\":1,\"exit_code\":0,\"duration_ms\":4,\"timed_out\":false,"
+                + "\"truncated\":[]"));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + output)))
+                .as("the command ended with 0").isEqualTo("12:34:56 step 1  output: Skipped (run_if: exit 1)");
+        line(event("step.command.finished", "\"step\":2,\"exit_code\":1,\"duration_ms\":4,\"timed_out\":false,"
+                + "\"truncated\":[]"));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + output)))
+                .as("the test of another step").isEqualTo("12:34:56 step 1  output: Skipped (run_if: exit 1)");
+        line(event("step.command.finished", "\"step\":1,\"exit_code\":1,\"duration_ms\":4,\"timed_out\":false,"
+                + "\"truncated\":[]"));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + longer)))
+                .isEqualTo("12:34:56 step 1  output: Skipped (run_if: exit 1) and more");
+    }
+
+    private static final String PICKED_NONE = "\"workflow\":{\"id\":\"w\",\"name\":\"Deploy\"},\"actor\":\"op\","
+            + "\"model_choices\":{\"judge\":{\"option\":\"none\",\"default\":true,\"no_model\":true},"
+            + "\"second\":{\"option\":\"fable\",\"default\":true,\"provider\":\"CLAUDE\",\"model\":\"m\"}}";
+
+    /**
+     * A block that did not run because its model choice picked an option that names no model has the output
+     * {@code Skipped (no model: ...)} in its record; the line says it in Traceworks' own words.
+     */
+    @Test
+    void theOutputOfABlockSkippedForAPickOfNoModel_isSaidAsASkip() {
+        String output = blob("none", "Skipped (no model: the model choice judge picked none)");
+        line(event("run.started", PICKED_NONE));
+        line(event("step.started", "\"step\":1,\"name\":\"verdict\",\"block_type\":\"simple\",\"mode\":"
+                + "\"deterministic\""));
+
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"verdict\",\"output\":" + output)))
+                .isEqualTo("12:34:56 step 1  skipped: the model choice judge picked none, which names no model");
+    }
+
+    /** A resumed run goes on with its pick: the line of a step skipped after the resume says it too. */
+    @Test
+    void afterAResume_thePickOfNoModelStillSaysTheSkip() {
+        String output = blob("none", "Skipped (no model: the model choice judge picked none)");
+        line(event("run.resumed", "\"actor\":\"op\",\"model_choices\":{\"judge\":{\"option\":\"none\","
+                + "\"default\":true,\"no_model\":true}}"));
+        line(started(1));
+
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"verdict\",\"output\":" + output)))
+                .isEqualTo("12:34:56 step 1  skipped: the model choice judge picked none, which names no model");
+    }
+
+    private RecordedEvent started(int step) {
+        return event("step.started", "\"step\":" + step + ",\"name\":\"x\",\"block_type\":\"simple\",\"mode\":"
+                + "\"deterministic\"");
+    }
+
+    /**
+     * Only the text of a skip in a run that recorded that pick, as the first thing after the start of its step, is
+     * one. In a run that picked a model or recorded no such choice, and for a text that only begins like it, the
+     * words are an output, shown as an output.
+     */
+    @Test
+    void anOutputThatOnlyReadsLikeASkipForNoModel_staysAnOutput() {
+        String output = blob("none", "Skipped (no model: the model choice judge picked none)");
+        String other = blob("other", "Skipped (no model: the model choice second picked fable)");
+        String off = blob("off", "Skipped (no model: the model choice judge picked off)");
+        String longer = blob("more", "Skipped (no model: the model choice judge picked none) and more");
+        String shown = "12:34:56 step 1  output: Skipped (no model: the model choice judge picked none)";
+
+        line(started(1));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + output)))
+                .as("the run recorded no pick").isEqualTo(shown);
+        line(event("run.started", PICKED_NONE));
+        line(started(1));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + other)))
+                .as("a choice that picked a model")
+                .isEqualTo("12:34:56 step 1  output: Skipped (no model: the model choice second picked fable)");
+        line(started(1));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + off)))
+                .as("another option than the one picked")
+                .isEqualTo("12:34:56 step 1  output: Skipped (no model: the model choice judge picked off)");
+        line(started(1));
+        assertThat(line(event("step.output", "\"step\":1,\"name\":\"x\",\"output\":" + longer)))
+                .isEqualTo(shown + " and more");
+        line(event("run.resumed", "\"actor\":\"op\",\"model_choices\":{\"judge\":{\"option\":\"fable\","
+                + "\"default\":false,\"provider\":\"CLAUDE\",\"model\":\"m\"}}"));
+        line(started(2));
+        assertThat(line(event("step.output", "\"step\":2,\"name\":\"x\",\"output\":" + output)))
+                .as("the last start or resume names the picks")
+                .isEqualTo("12:34:56 step 2  output: Skipped (no model: the model choice judge picked none)");
+    }
+
+    /**
+     * A skipped block does nothing between the start of its step and its output. A step in which something
+     * happened first printed the words itself, or hands on the output of a child run whose step was skipped: a
+     * command, a question, a child run's line, or the output without a start of the step before it.
+     */
+    @Test
+    void anOutputAfterSomethingHappenedInTheStep_staysAnOutput() {
+        String output = blob("none", "Skipped (no model: the model choice judge picked none)");
+        String shown = "12:34:56 step 1  output: Skipped (no model: the model choice judge picked none)";
+        String outputOfStep1 = "\"step\":1,\"name\":\"x\",\"output\":" + output;
+        line(event("run.started", PICKED_NONE));
+
+        assertThat(line(event("step.output", outputOfStep1))).as("no start of the step before it").isEqualTo(shown);
+        line(started(1));
+        line(event("step.command.finished", "\"step\":1,\"exit_code\":0,\"duration_ms\":4,\"timed_out\":false,"
+                + "\"truncated\":[]"));
+        assertThat(line(event("step.output", outputOfStep1))).as("a command ran in the step").isEqualTo(shown);
+        line(started(1));
+        line(event("approval.requested", "\"step\":1,\"question\":" + blob("q", "Go on?")));
+        assertThat(line(event("step.output", outputOfStep1))).as("a question was asked").isEqualTo(shown);
+        line(started(1));
+        line(event("step.finished", RUN, "\"step\":0,\"name\":\"verdict\",\"block_type\":\"simple\",\"status\":"
+                + "\"SKIPPED\",\"duration_ms\":0"));
+        assertThat(line(event("step.output", outputOfStep1))).as("the step ran a child run, whose output it hands on")
+                .isEqualTo(shown);
+        line(started(2));
+        assertThat(line(event("step.output", outputOfStep1))).as("the start of another step").isEqualTo(shown);
+        line(started(1));
+        assertThat(line(event("step.output", outputOfStep1))).as("and the skip itself, to compare")
+                .isEqualTo("12:34:56 step 1  skipped: the model choice judge picked none, which names no model");
+    }
+
     @Test
     void aDeletedBlob_isSaidSo() {
         assertThat(line(event("step.output", "\"step\":0,\"name\":\"x\",\"output\":{\"sha256\":\"gone\",\"size\":3}")))

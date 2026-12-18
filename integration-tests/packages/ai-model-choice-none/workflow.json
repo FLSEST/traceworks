@@ -1,0 +1,51 @@
+{
+  "format": "traceworks-workflow",
+  "format_version": 1,
+  "id": "9b0d6f3a-51c7-4c0e-8d1a-2e7f4a9c6b15",
+  "name": "IT ai-model-choice-none",
+  "description": "A shell step, a simple AI step that refers to a model choice whose default option names no model, and a shell step that prints the variables of the pick and the output of the AI step: a run that picks no model skips the AI step and needs nothing of a provider.",
+  "requires": [
+    "ai.model_choice"
+  ],
+  "model_choices": {
+    "judge": {
+      "default": "none",
+      "options": {
+        "none": {
+          "no_model": true
+        },
+        "fable": {
+          "provider": "CLAUDE",
+          "model": "claude-fable-5-2"
+        }
+      }
+    }
+  },
+  "blocks": [
+    {
+      "type": "shell",
+      "name": "facts",
+      "config": {
+        "command": "set -euo pipefail\necho 3 files measured"
+      }
+    },
+    {
+      "type": "simple",
+      "name": "verdict",
+      "config": {
+        "command": "Judge this: {{ previous_output }}",
+        "model_choice": "judge"
+      }
+    },
+    {
+      "type": "shell",
+      "name": "who",
+      "config": {
+        "values": {
+          "VERDICT": "{{ block.verdict.output }}"
+        },
+        "command": "set -euo pipefail\necho \"judge={{ judge }} provider=[{{ judge_provider }}] model=[{{ judge_model }}]\"\necho \"$VERDICT\""
+      }
+    }
+  ]
+}

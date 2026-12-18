@@ -201,7 +201,10 @@ the run calls the handles; how a process and everything it started end is the ad
 
 **The model of an AI step.** No new package holds it: `core.engine.ModelChoices` reads a workflow's `model_choices`
 and returns the definition as a run runs it, with the picked provider and model in place of every `model_choice`
-(docs/cli.md, "Model choices"). It is the one place that takes a pick from the inputs of a run, and it is pure: the
+(docs/cli.md, "Model choices"). Where the run picked an option that names no model, it puts a mark in that place
+(`ModelChoices.NoModel`, a value no workflow file can write): `RunRequirements.callsAi` takes a marked block for one
+that makes no AI call, so the start check asks for nothing of a provider for it, and `BlockStepRunner` skips it
+before `run_if`. It is the one place that takes a pick from the inputs of a run, and it is pure: the
 engine calls it before the admission of every run and child run, and the start check in `core.app`
 (`RunPreparation`, `WorkflowUses`) calls it with the same inputs, so both judge the same definition.
 `core.engine.AllowedModels` is the operator's `allowed_models`, held against that definition in both places.
@@ -352,6 +355,9 @@ Containers start only on purpose. Three commands, from the root of the repositor
 | `mvn -Pcontainers verify` | the same, plus the container tests of `traceworks-adapters` and `traceworks-cli` | real containers through `docker` or `podman`, and two small test images that are removed again |
 | `mvn -Pit verify` | everything: the same as `-Pcontainers`, plus the suite of `integration-tests` | the same, plus the containers, images and networks of the suite (`integration-tests/README.md`) |
 
+- **Maven 3.8.7 or newer.** That is the oldest Maven the build is tested with: the CI builds its Java 21 leg with
+  it and the other legs with the Maven of the runner. An update of a build plugin that needs a newer Maven fails
+  that leg.
 - **The rule is a JUnit tag.** A test class that starts a container, builds or pulls an image, or creates a network
   carries `@Tag("container")`. Surefire leaves that tag out in every module (`traceworks.test.excludedGroups` in the
   root `pom.xml`) unless the profile `containers` or `it` is on. A name pattern would not do: `SecretEndToEndTest`
@@ -379,6 +385,36 @@ Containers start only on purpose. Three commands, from the root of the repositor
   (`integration-tests/README.md`, "What a run costs the host").
 - **The price of the default:** a plain `mvn verify` no longer shows that a step really runs in a container; only
   the two profiles do. CI therefore runs `mvn -Pit verify` on every push, after building the images.
+
+
+## Releases
+
+A release is a version, a tag and one jar.
+
+- **The version** is in the poms, the same in every module: `<x>-SNAPSHOT` between releases, and
+  `MAJOR.MINOR.PATCH` in the one commit a release is made from. The build writes it into the jar, where
+  `traceworks --version` and the `version` of every `run.started` read it.
+- **The tag** `v<version>` is an annotated tag on the commit of `main` whose root `pom.xml` has that version.
+- **The release** is made by `.github/workflows/release.yml` when the tag is pushed. It refuses a tag that is no
+  `v<MAJOR.MINOR.PATCH>` and a tag whose version is not the version of the root `pom.xml`, builds the jar with
+  `mvn -B -q package -DskipTests` on JDK 21, and attaches two files to a GitHub release:
+  `traceworks-<version>.jar` and `traceworks-<version>.jar.sha256`, the line that `sha256sum` prints. It runs no
+  test: the tests of that commit run in CI, which the push of `main` starts.
+- **What the jar holds:** Traceworks with Jackson inside, the Dockerfiles of the built-in images (so
+  `java -jar traceworks-<version>.jar images build` needs no checkout), and the texts that `traceworks mcp` hands
+  a client. The example packages and the documentation are in the repository, at the tag.
+- **To check a download:** `sha256sum -c traceworks-<version>.jar.sha256`, with both files in one folder. The
+  checksum comes from the same place as the jar: it shows that the jar arrived whole, not where it is from.
+- **To build the same jar:** check out the tag, run `mvn -B -q package -DskipTests`, and compare
+  `sha256sum traceworks-cli/target/traceworks.jar` with the checksum of the release. Two builds of one commit
+  give the same bytes because every entry of the jar gets one fixed time (`project.build.outputTimestamp` in the
+  root `pom.xml`, which a release sets to its own moment) and because the plugins that shape the jar are pinned.
+  The text of each release names the JDK and the Maven that built its jar.
+- **What was measured, and what was not:** builds of one commit in fresh clones, in different folders, one of
+  them with another umask, time zone and locale, gave the same SHA-256, with one JDK (OpenJDK 21.0.13) and one
+  Maven (3.8.7) on one Linux machine. Not measured: a JDK of another vendor or patch level, another Maven,
+  another operating system. A JDK of another release than 21 writes another `Build-Jdk-Spec` into the manifest,
+  so its jar differs in any case.
 
 
 ## The life of a run

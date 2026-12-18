@@ -55,9 +55,13 @@ final class StepAiPreview {
         }
     }
 
-    /** foreach with {@code workflow_id} runs children instead of an AI call; switch leaves it to its cases. */
+    /**
+     * foreach with {@code workflow_id} runs children instead of an AI call; switch leaves it to its cases. A block
+     * whose model choice picked no model ({@link ModelChoices.NoModel}) is skipped, and names no model.
+     */
     static boolean callsAi(BlockDefinition block) {
         String type = block.getType();
+        if (ModelChoices.noModel(block.getConfig()) != null) return false;
         if (ALWAYS_AI.contains(type)) return true;
         if (!AI_MODE_WRAPPERS.contains(type)) return false;
         Map<String, Object> config = block.getConfig() != null ? block.getConfig() : Map.of();

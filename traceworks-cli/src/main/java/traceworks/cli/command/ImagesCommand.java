@@ -14,16 +14,23 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
- * {@code traceworks images build [<package>]}: builds the built-in images, or those a package uses and its own. One
- * line per image built or pulled on standard output, one per failure on standard error; a failure does not stop the
- * other images, and exits 6.
+ * {@code traceworks images build [<package>] [--input K=V]... [--every-option]}: builds the built-in images, or
+ * those a run of a package uses and the package's own. Of a package with a model choice it builds for the run in
+ * which every choice takes its default; {@code --input <choice>=<option>} names another pick, as for {@code run},
+ * and {@code --every-option} builds for every option of every choice. One line per image built or pulled on
+ * standard output, one per failure on standard error; a failure does not stop the other images, and exits 6.
  */
 public final class ImagesCommand implements Command {
 
     private static final Spec SPEC = Spec.of("images", "Builds the images steps run in: 'images build [<package>]'.",
-            "build [<package>]").positionals(1, 2);
+            "build [<package>]")
+            .repeated("input", "K=V", "with a package: build for the run that picks this option of a model choice,"
+                    + " as 'run' takes it (repeatable; default: every choice at its default)")
+            .flag(Images.EVERY_OPTION, "with a package: build for every option of every model choice")
+            .positionals(1, 2);
 
     @Override
     public Spec spec() {
@@ -44,11 +51,27 @@ public final class ImagesCommand implements Command {
                 throw new UsageException(Message.of("no such package: ", Message.typed(pkg)));
             }
         }
+        Map<String, String> picks = RunCommand.inputs(args);
+        boolean everyOption = args.has(Images.EVERY_OPTION);
+        if (everyOption && !picks.isEmpty()) {
+            throw new UsageException(Message.of("--" + Images.EVERY_OPTION + " builds for every option, so it takes"
+                    + " no --input"));
+        }
+        if (pkg == null && !picks.isEmpty()) {
+            throw new UsageException(Message.of("--input picks an option of a model choice of a package: name the"
+                    + " package, 'images build <package> --input ", Message.typed(args.options("input").getFirst()),
+                    "'"));
+        }
+        if (pkg == null && everyOption) {
+            throw new UsageException(Message.of("--" + Images.EVERY_OPTION + " is for the model choices of a"
+                    + " package: name the package; 'images build' alone builds every built-in image"));
+        }
         if (pkg != null) {
             // Before a container runtime is looked for: a sealed package that changed is refused wherever it is asked
             context.seals().admitBuild(pkg);
         }
-        Images.Built built = context.images().build(pkg);
+        Images.Built built = everyOption ? context.images().buildForEveryOption(pkg)
+                : context.images().build(pkg, picks);
         if (built.lines().isEmpty() && built.failures().isEmpty()) {
             context.out().println("nothing to build");
         }

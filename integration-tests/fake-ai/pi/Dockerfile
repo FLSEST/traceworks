@@ -1,7 +1,7 @@
 # A fake Pi CLI for the integration tests: no model, no network. It stands in for the built-in image "pi" through
 # ai_images in a test home's traceworks.json, so the tests never build, tag or remove traceworks/pi.
 # The base is the one of images/pi, pinned by its digest. rg and fd are not needed: the fake runs no tool.
-FROM docker.io/library/node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+FROM docker.io/library/node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 LABEL org.opencontainers.image.description="a fake Pi CLI for the integration tests: a script that answers from a file"
 
 COPY pi /usr/local/bin/pi

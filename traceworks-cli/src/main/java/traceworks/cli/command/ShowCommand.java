@@ -11,6 +11,8 @@ import traceworks.cli.TerminalText;
 import traceworks.core.app.RunServices;
 import traceworks.core.container.ImageFacts;
 import traceworks.core.model.RunStatus;
+import traceworks.core.model.SkippedByRunIf;
+import traceworks.core.model.SkippedWithoutModel;
 import traceworks.core.model.StepStatus;
 import traceworks.core.port.BlobRef;
 import traceworks.core.record.AiCallView;
@@ -33,6 +35,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -316,7 +319,16 @@ public final class ShowCommand implements Command {
             files(out, step.files());
             BlobRef output = step.output();
             if (shown.outputs() && output != null) {
-                shown(out, text.apply(output.sha256()), shown.full());
+                String content = text.apply(output.sha256());
+                // The recorded output of a block that run_if skipped names an exit code and reads as a failure:
+                // the reason stands in its place, in Traceworks' own words; --full adds the output as recorded
+                // The same for a block that did not run because its model choice picked no model
+                Optional<String> skipped = step.status() != StepStatus.SKIPPED ? Optional.empty()
+                        : SkippedByRunIf.reason(content).or(() -> SkippedWithoutModel.reason(content));
+                skipped.ifPresent(reason -> out.println(UNDER + "skipped: " + reason));
+                if (skipped.isEmpty() || shown.full()) {
+                    shown(out, content, shown.full());
+                }
             }
             switchCase(out, step, text, definition);
             childRuns(out, run, step, text, shown, drawn);

@@ -146,6 +146,44 @@ class ShowNestedStepsTest {
                 "unique-second-output").doesNotContain("forged-output");
     }
 
+    /**
+     * A step that {@code run_if} skipped is no failed step, and neither the live lines nor {@code show} let it read
+     * as one: they say that the condition did not hold, in words, in place of the recorded output
+     * {@code Skipped (run_if: exit 1)}. The record keeps that output ({@code show --full} prints it, and the next
+     * block reads it), and a step that only prints the same words is shown with its output.
+     */
+    @Test
+    void aStepSkippedByRunIf_isSaidAsSkipped_inTheLiveLinesAndInShow() throws IOException {
+        Path pkg = workflow("skipping", """
+                {"type":"shell","name":"release","config":{"run_if":"test -f RELEASE","command":"echo released"}},
+                {"type":"shell","name":"mimic","config":{"command":"echo 'Skipped (run_if: exit 1)'"}},
+                {"type":"shell","name":"reader","config":{"shell_escape_variables":true,
+                 "command":"echo got {{ block.release.output }}"}}""");
+
+        Result run = exec("run", pkg.toString(), "--allow-host-execution", "--no-input");
+        Matcher id = RUN_ID.matcher(run.out());
+        assertThat(id.find()).as(run.out() + run.err()).isTrue();
+        String outputs = exec("show", id.group(1), "--outputs").out();
+        String full = exec("show", id.group(1), "--full").out();
+
+        assertThat(run.out()).containsPattern(
+                        "step 0  skipped: run_if did not hold \\(its test ended with exit code 1\\)\\n"
+                                + "[0-9:]{8} step 0  release SKIPPED after ")
+                .contains("step 1  output: Skipped (run_if: exit 1)")
+                .contains("step 2  output: got Skipped (run_if: exit 1)")
+                .doesNotContain("step 0  output:");
+        assertThat(steps(outputs)).containsSubsequence(
+                "      skipped: run_if did not hold (its test ended with exit code 1)",
+                "      | Skipped (run_if: exit 1)",
+                "      | got Skipped (run_if: exit 1)");
+        assertThat(steps(outputs).stream().filter(line -> line.contains("Skipped (run_if"))).hasSize(2);
+        assertThat(steps(full)).as("the record's own text is the whole output").containsSubsequence(
+                "      skipped: run_if did not hold (its test ended with exit code 1)",
+                "      | Skipped (run_if: exit 1)",
+                "      | Skipped (run_if: exit 1)",
+                "      | got Skipped (run_if: exit 1)");
+    }
+
     @Test
     void aChildRunsSteps_standUnderTheStepThatStartedIt_atEveryLevel() throws IOException {
         workflow("nested/mid/leaf", """

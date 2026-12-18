@@ -16,7 +16,8 @@ import java.util.Set;
  * case or default blocks would, by the same rules. {@code approval} and {@code human-input} use it when the
  * {@code actor} is {@code ai} or {@code shadow}, or still a placeholder, which may resolve to either. Every other
  * block is deterministic. A block with an unknown {@code execution_mode} counts as deterministic: the step fails
- * before it calls anything.
+ * before it calls anything. So does a block of a run whose model choice picked an option that names no model
+ * ({@link ModelChoices.NoModel}): the run skips it, and no model takes part.
  */
 public final class StepModes {
 
@@ -33,7 +34,7 @@ public final class StepModes {
     }
 
     private static boolean usesAi(String type, Map<String, Object> config) {
-        if (type == null) {
+        if (type == null || ModelChoices.noModel(config) != null) {
             return false;
         }
         if (ALWAYS_AI.contains(type)) {

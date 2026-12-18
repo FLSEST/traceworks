@@ -1,0 +1,140 @@
+# Makes the release of a version when its tag arrives: the jar and its checksum, attached to a GitHub release.
+#
+# It runs for a pushed tag v<MAJOR.MINOR.PATCH> and for nothing else. A tag arrives together with its commit on
+# main, and that push starts CI for the commit; this workflow does not wait for CI and runs no test of its own.
+#
+# release: checks out the tag, refuses when the version in the root pom.xml is not the version of the tag (a
+#          snapshot is no release), builds the jar as the README does (mvn package -DskipTests, on the JDK the
+#          code is compiled for), and creates the release with two files:
+#            traceworks-<version>.jar
+#            traceworks-<version>.jar.sha256    the line that sha256sum prints, for "sha256sum -c"
+#          The text of the release says how to check the download and how to build the same jar from the tag
+#          (docs/architecture.md, "Releases").
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# Nothing for the workflow as a whole: the one job asks for the one permission it needs.
+permissions: {}
+
+# As in ci.yml: bash with -e and -o pipefail, so a pipe fails when any command in it fails.
+defaults:
+  run:
+    shell: bash
+
+# One run per tag, and none is cancelled: a release is made once.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to create the release and attach its files; the job writes nothing else
+    steps:
+      # The tag is what is checked out: the ref that started the run. The token is not kept in the checkout, so
+      # the build cannot read it; only the last step gets it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The JDK of the jar step of ci.yml. No Maven cache here: a release is built from what the build downloads.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: The tag and the version of the pom
+        run: |
+          tag=$GITHUB_REF_NAME
+          if [[ ! $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The tag $tag is no v<MAJOR.MINOR.PATCH>: no release is made for it"
+            exit 1
+          fi
+          version=${tag#v}
+          # The version of the project: the first <version> of the root pom outside <parent>
+          pom=$(sed -n -e '/<parent>/,/<\/parent>/d' -e '/<version>/{s:^[[:space:]]*<version>\([^<]*\)</version>.*$:\1:p;q}' pom.xml)
+          if [ "$pom" != "$version" ]; then
+            echo "::error::The root pom.xml has the version $pom, the tag $tag asks for $version: no release is made"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The command of the README's quick start. The tests of this commit run in CI, started by the push of main
+      # that brought the tag.
+      - name: Jar
+        run: |
+          mvn -B -q package -DskipTests
+          said=$(java -jar traceworks-cli/target/traceworks.jar --version)
+          if [ "$said" != "traceworks $VERSION" ]; then
+            echo "::error::The jar says '$said', not 'traceworks $VERSION'"
+            exit 1
+          fi
+      - name: The two files and the text of the release
+        run: |
+          mkdir release
+          cp traceworks-cli/target/traceworks.jar "release/traceworks-$VERSION.jar"
+          cd release
+          sha256sum "traceworks-$VERSION.jar" > "traceworks-$VERSION.jar.sha256"
+          sha256sum -c "traceworks-$VERSION.jar.sha256"
+          cat > notes.template <<'NOTES'
+          Traceworks @VERSION@ as one jar: `traceworks-@VERSION@.jar`. It needs Java 21 or newer, and `docker` or
+          `podman` for the steps of a run.
+
+          ## Check the download
+
+          Download `traceworks-@VERSION@.jar` and `traceworks-@VERSION@.jar.sha256` into one folder. Then:
+
+          ```bash
+          sha256sum -c traceworks-@VERSION@.jar.sha256
+          java -jar traceworks-@VERSION@.jar --version
+          ```
+
+          The first line must end with `OK`, the second prints `traceworks @VERSION@`. The checksum shows that the
+          jar arrived whole. It comes from the same place as the jar, so it does not show where the jar is from:
+          for that, build it.
+
+          ## Build the same jar from the tag
+
+          ```bash
+          git clone --depth 1 --branch @TAG@ @REPOSITORY@.git traceworks
+          cd traceworks
+          mvn -B -q package -DskipTests
+          sha256sum traceworks-cli/target/traceworks.jar
+          ```
+
+          The last line must print the checksum of `traceworks-@VERSION@.jar.sha256`. The build gives every entry
+          of the jar one fixed time (`project.build.outputTimestamp` in `pom.xml`) and pins the Maven plugins that
+          shape the jar, so the same sources on the same JDK give the same bytes. A JDK of another release
+          than the one named below writes another manifest and may compile to other bytes: a checksum that
+          differs then says nothing about the jar.
+
+          ## What the jar holds
+
+          The jar holds the Dockerfiles of the built-in images: `java -jar traceworks-@VERSION@.jar images build`
+          builds them, without a checkout. The example packages (`examples/`) and the documentation (`docs/`)
+          are in the repository, at the tag `@TAG@`.
+
+          ## Built with
+
+          NOTES
+          sed -e "s|@VERSION@|$VERSION|g" -e "s|@TAG@|$GITHUB_REF_NAME|g" \
+              -e "s|@REPOSITORY@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|g" notes.template > notes.md
+          rm notes.template
+          {
+            printf -- '- `%s`\n' "$(java -version 2>&1 | sed -n 1p)"
+            printf -- '- `%s`\n' "$(mvn -B -v | sed -n 1p)"
+            printf -- '- SHA-256 of `traceworks-%s.jar`: `%s`\n' "$VERSION" "$(cut -d' ' -f1 "traceworks-$VERSION.jar.sha256")"
+          } >> notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      # The gh of the runner, with the token of this run. --verify-tag: it makes no tag of its own, so a release
+      # exists only for a tag that was pushed.
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "release/traceworks-$VERSION.jar" "release/traceworks-$VERSION.jar.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Traceworks $VERSION" --notes-file release/notes.md
