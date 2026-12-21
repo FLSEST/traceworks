@@ -2,7 +2,7 @@
 # full JDK. It needs the JDK, not a runtime: it parses and attributes the audited sources with the JDK's compiler,
 # against the platform classes of every module they use. The base is pinned by digest, so the same Dockerfile always
 # starts from the same bytes.
-FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:69b43c2f6996091a280b7b729559fbd74f37f5542492783d793c21777482523a
+FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:e8f765ec3d9484f3888ab8a60838d2d6edc6329db025b57e237dc7d9b36d3ad8
 LABEL org.opencontainers.image.description="the architecture tool (facts and report) compiled from src/ on JDK 21, which parses the audited sources with javac"
 
 COPY src /opt/architecture/src
