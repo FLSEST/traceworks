@@ -4,8 +4,8 @@
 # Dockerfile always starts from the same bytes.
 # Only /usr/share/maven is taken from this stage. Its tag names Maven's version alone, so that Dependabot reads a
 # newer Maven as what it is; the JDK that this stage holds is never used.
-FROM docker.io/library/maven:3.10.0@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS maven
-FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:69b43c2f6996091a280b7b729559fbd74f37f5542492783d793c21777482523a
+FROM docker.io/library/maven:3.10.3@sha256:d83a21e811015316979636601b39ad091a98b3dd544268e4ebb3521401daa6b4 AS maven
+FROM docker.io/library/sapmachine:21-jdk-ubuntu-noble@sha256:e8f765ec3d9484f3888ab8a60838d2d6edc6329db025b57e237dc7d9b36d3ad8
 LABEL org.opencontainers.image.description="Maven 3.10.0 on JDK 21 with git and ssh-keygen: builds the audited project and runs PIT on it"
 
 COPY --from=maven /usr/share/maven /usr/share/maven
